@@ -15,6 +15,7 @@ eframe.workspace = true
 hu_fancify.workspace = true
 hu_osc.workspace = true
 hu_stt.workspace = true
+hu_vr.workspace = true
 tokei.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

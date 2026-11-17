@@ -8,11 +8,18 @@ VRChat chatbox: pick the mic, tick **Speech to chatbox**. VRChat is found via
 OSCQuery (enable OSC in VRChat). Chatbox updates go out at most every 1.5 s,
 latest text wins, trimmed to 144 characters.
 
+With **Only while right hand is next to head** ticked (default), it only
+listens while SteamVR tracks your right controller within about 20 cm of the
+headset, like push-to-talk.
+
 - `crates/hu` — the egui app (`hoppou_utils` binary)
 - `crates/hu_fancify` — text conversion
 - `crates/hu_stt` — mic capture, Silero VAD and Parakeet speech-to-text
   (sherpa-onnx)
 - `crates/hu_osc` — rate-limited VRChat chatbox sender
+- `crates/hu_vr` — SteamVR hand-next-to-head detection (OpenVR)
+
+Building needs CMake and the MSVC build tools (for OpenVR).
 
 Speech needs NVIDIA Parakeet TDT 0.6B v2 (English) and Silero VAD in
 `models/`:

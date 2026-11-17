@@ -38,10 +38,12 @@ pub struct Listener {
 /// Starts listening on the named device, calling `on_text(text, is_final)` as
 /// speech is recognised. `model_dir` holds a NeMo transducer model such as
 /// Parakeet TDT (encoder/decoder/joiner `.onnx` files and `tokens.txt`);
-/// `silero_vad.onnx` must sit next to that directory.
+/// `silero_vad.onnx` must sit next to that directory. Audio is replaced by
+/// silence while `open()` is false, which also ends the current sentence.
 pub fn start(
 	device_name: &str,
 	model_dir: &Path,
+	open: impl Fn() -> bool + Send + 'static,
 	on_text: impl FnMut(String, bool) + Send + 'static,
 ) -> anyhow::Result<Listener> {
 	let recognizer = recognizer(model_dir)?;
@@ -71,9 +73,14 @@ pub fn start(
 
 	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
-		let chunks = rx.into_iter().map(|c| match &resampler {
-			Some(r) => r.resample(&c, false),
-			None => c,
+		let chunks = rx.into_iter().map(|mut c| {
+			if !open() {
+				c.fill(0.0);
+			}
+			match &resampler {
+				Some(r) => r.resample(&c, false),
+				None => c,
+			}
 		});
 		transcribe(&recognizer, &vad, chunks, on_text);
 	});

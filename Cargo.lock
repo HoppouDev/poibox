@@ -2398,6 +2398,7 @@ dependencies = [
  "hu_fancify",
  "hu_osc",
  "hu_stt",
+ "hu_vr",
  "tokei",
  "tracing",
  "tracing-subscriber",

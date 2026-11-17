@@ -1,5 +1,7 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use eframe::egui;
 use tracing::level_filters::LevelFilter;
@@ -15,6 +17,9 @@ struct App {
 	listener: Option<hu_stt::Listener>,
 	heard: Arc<Mutex<String>>,
 	error: String,
+	hand: Arc<hu_vr::HandNearHead>,
+	/// Only listen while the right hand is next to the head.
+	hand_to_talk: Arc<AtomicBool>,
 }
 
 impl Default for App {
@@ -29,6 +34,8 @@ impl Default for App {
 			listener: None,
 			heard: Arc::default(),
 			error: String::new(),
+			hand: hu_vr::HandNearHead::spawn(0.20),
+			hand_to_talk: Arc::new(AtomicBool::new(true)),
 		}
 	}
 }
@@ -52,12 +59,26 @@ impl App {
 
 		let mut on = listening;
 		ui.checkbox(&mut on, "Speech to chatbox");
+		let mut hand_to_talk = self.hand_to_talk.load(Ordering::Relaxed);
+		ui.horizontal(|ui| {
+			ui.checkbox(&mut hand_to_talk, "Only while right hand is next to head");
+			ui.label(match (self.hand.connected(), self.hand.near()) {
+				(false, _) => "(SteamVR not running)",
+				(true, true) => "(hand near head)",
+				(true, false) => "(hand away)",
+			});
+		});
+		self.hand_to_talk.store(hand_to_talk, Ordering::Relaxed);
+		// Keep the hand status current.
+		ui.ctx().request_repaint_after(Duration::from_millis(100));
 		if on && !listening {
 			let (chatbox, heard, ctx) =
 				(self.chatbox.clone(), self.heard.clone(), ui.ctx().clone());
+			let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 			let started = hu_stt::start(
 				&self.device,
 				&PathBuf::from(&self.model_dir),
+				move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 				move |text, _| {
 					chatbox.set(&hu_fancify::magic(&text));
 					*heard.lock().unwrap() = text;
