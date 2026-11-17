@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Context, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -35,6 +35,14 @@ pub fn input_devices() -> Vec<String> {
 pub struct Listener {
 	_stream: cpal::Stream,
 	running: Arc<AtomicBool>,
+	error: Arc<Mutex<Option<String>>>,
+}
+
+impl Listener {
+	/// The microphone stream's error, if it failed (e.g. the mic was unplugged).
+	pub fn error(&self) -> Option<String> {
+		self.error.lock().unwrap().clone()
+	}
 }
 
 impl Drop for Listener {
@@ -49,6 +57,8 @@ impl Drop for Listener {
 /// Parakeet TDT (encoder/decoder/joiner `.onnx` files and `tokens.txt`);
 /// `silero_vad.onnx` must sit next to that directory. Audio is replaced by
 /// silence while `open()` is false, which also ends the current sentence.
+///
+/// Loading the models takes seconds, so call this off the UI thread.
 pub fn start(
 	device_name: &str,
 	model_dir: &Path,
@@ -71,11 +81,12 @@ pub fn start(
 		rate => Some(LinearResampler::create(rate, RATE).context("failed to create resampler")?),
 	};
 	let (tx, rx) = mpsc::channel::<Vec<f32>>();
+	let error = Arc::new(Mutex::new(None));
 
 	let stream = match supported.sample_format() {
-		SampleFormat::F32 => build::<f32>(&device, &config, tx)?,
-		SampleFormat::I16 => build::<i16>(&device, &config, tx)?,
-		SampleFormat::U16 => build::<u16>(&device, &config, tx)?,
+		SampleFormat::F32 => build::<f32>(&device, &config, tx, error.clone())?,
+		SampleFormat::I16 => build::<i16>(&device, &config, tx, error.clone())?,
+		SampleFormat::U16 => build::<u16>(&device, &config, tx, error.clone())?,
 		other => return Err(anyhow!("unsupported sample format {other}")),
 	};
 	stream.play()?;
@@ -103,6 +114,7 @@ pub fn start(
 	Ok(Listener {
 		_stream: stream,
 		running,
+		error,
 	})
 }
 
@@ -242,6 +254,7 @@ fn build<T>(
 	device: &cpal::Device,
 	config: &cpal::StreamConfig,
 	tx: mpsc::Sender<Vec<f32>>,
+	error: Arc<Mutex<Option<String>>>,
 ) -> anyhow::Result<cpal::Stream>
 where
 	T: SizedSample,
@@ -251,7 +264,7 @@ where
 	Ok(device.build_input_stream::<T, _, _>(
 		*config,
 		move |data: &[T], _| {
-			// Downmix to mono; sherpa-onnx resamples to the model's rate itself.
+			// Downmix to mono; resampling to 16 kHz happens on the transcription thread.
 			let mono = data
 				.chunks(channels)
 				.map(|frame| {
@@ -260,7 +273,10 @@ where
 				.collect();
 			let _ = tx.send(mono);
 		},
-		|e| tracing::error!("microphone stream error: {e}"),
+		move |e| {
+			tracing::error!("microphone stream error: {e}");
+			*error.lock().unwrap() = Some(format!("microphone stopped: {e}"));
+		},
 		None,
 	)?)
 }
