@@ -1,0 +1,136 @@
+//! Detects the right hand held next to the head, using SteamVR tracking.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::Duration;
+
+use openvr::system::Event;
+use openvr::{
+	ApplicationType, TrackedControllerRole, TrackingUniverseOrigin, tracked_device_index,
+};
+
+/// How much further out than the trigger distance (metres) the hand must move
+/// to count as away again, so the state doesn't flicker at the edge.
+const HYSTERESIS: f32 = 0.10;
+
+/// Live SteamVR state, updated by a background thread.
+pub struct HandNearHead {
+	connected: AtomicBool,
+	near: AtomicBool,
+	/// Trigger distance in metres, stored as `f32` bits.
+	distance: AtomicU32,
+}
+
+impl HandNearHead {
+	/// Starts watching; keeps retrying until SteamVR is running. The hand counts
+	/// as next to the head within `distance` metres of the headset.
+	pub fn spawn(distance: f32) -> Arc<Self> {
+		let state = Arc::new(Self {
+			connected: AtomicBool::new(false),
+			near: AtomicBool::new(false),
+			distance: AtomicU32::new(distance.to_bits()),
+		});
+		let watcher = state.clone();
+		std::thread::spawn(move || {
+			loop {
+				// SAFETY: only this thread uses OpenVR, and the context is dropped before re-init.
+				match unsafe { openvr::init(ApplicationType::Background) } {
+					Ok(context) => {
+						watch(&context, &watcher);
+						watcher.connected.store(false, Ordering::Relaxed);
+						watcher.near.store(false, Ordering::Relaxed);
+					}
+					Err(e) => tracing::debug!("SteamVR not available: {e}"),
+				}
+				std::thread::sleep(Duration::from_secs(3));
+			}
+		});
+		state
+	}
+
+	pub fn connected(&self) -> bool {
+		self.connected.load(Ordering::Relaxed)
+	}
+
+	pub fn near(&self) -> bool {
+		self.near.load(Ordering::Relaxed)
+	}
+
+	pub fn set_distance(&self, metres: f32) {
+		self.distance.store(metres.to_bits(), Ordering::Relaxed);
+	}
+
+	fn distance(&self) -> f32 {
+		f32::from_bits(self.distance.load(Ordering::Relaxed))
+	}
+}
+
+/// Polls poses until SteamVR quits or the system interface is unavailable.
+fn watch(context: &openvr::Context, state: &HandNearHead) {
+	let Ok(system) = context.system() else {
+		return;
+	};
+	state.connected.store(true, Ordering::Relaxed);
+	tracing::info!("connected to SteamVR");
+	let mut near = false;
+	loop {
+		while let Some((info, _)) =
+			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
+		{
+			if let Event::Quit(_) = info.event {
+				system.acknowledge_quit_exiting();
+				return;
+			}
+		}
+		let poses = system.device_to_absolute_tracking_pose(TrackingUniverseOrigin::Standing, 0.0);
+		let hand =
+			system.tracked_device_index_for_controller_role(TrackedControllerRole::RightHand);
+		let head = &poses[tracked_device_index::HMD.0 as usize];
+		near = match hand.map(|i| &poses[i.0 as usize]) {
+			Some(hand) if hand.pose_is_valid() && head.pose_is_valid() => next_near(
+				near,
+				state.distance(),
+				distance(
+					head.device_to_absolute_tracking(),
+					hand.device_to_absolute_tracking(),
+				),
+			),
+			_ => false,
+		};
+		state.near.store(near, Ordering::Relaxed);
+		std::thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// Distance between the translation parts of two 3x4 pose matrices.
+fn distance(a: &[[f32; 4]; 3], b: &[[f32; 4]; 3]) -> f32 {
+	(0..3)
+		.map(|i| (a[i][3] - b[i][3]).powi(2))
+		.sum::<f32>()
+		.sqrt()
+}
+
+fn next_near(was_near: bool, trigger: f32, distance: f32) -> bool {
+	distance
+		< if was_near {
+			trigger + HYSTERESIS
+		} else {
+			trigger
+		}
+}
+
+#[test]
+fn near_has_hysteresis() {
+	assert!(!next_near(false, 0.2, 0.25));
+	assert!(next_near(false, 0.2, 0.15));
+	assert!(next_near(true, 0.2, 0.25));
+	assert!(!next_near(true, 0.2, 0.35));
+	let at = |x: f32| {
+		[
+			[1.0, 0.0, 0.0, x],
+			[0.0, 1.0, 0.0, 0.0],
+			[0.0, 0.0, 1.0, 0.0],
+		]
+	};
+	assert!((distance(&at(0.0), &at(0.5)) - 0.5).abs() < 1e-6);
+}

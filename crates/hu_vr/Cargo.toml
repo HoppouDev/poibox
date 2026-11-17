@@ -1,0 +1,10 @@
+[package]
+name = "hu_vr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+openvr.workspace = true
+tracing.workspace = true

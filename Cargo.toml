@@ -12,6 +12,7 @@ license-file = "LICENSE.md"
 anyhow = "1.0.104"
 cpal = "0.18.2"
 eframe = "0.37.0"
+openvr = "0.9.0"
 sherpa-onnx = "2.0.1"
 tokei = "15.0.0"
 tokio = { version = "1", features = ["rt", "time", "sync"] }
@@ -22,6 +23,7 @@ vrchat_osc = "3.0.0"
 hu_fancify = { path = "crates/hu_fancify" }
 hu_osc = { path = "crates/hu_osc" }
 hu_stt = { path = "crates/hu_stt" }
+hu_vr = { path = "crates/hu_vr" }
 
 # Keep useful backtraces without generating type and local-variable debug info.
 [profile.dev]
