@@ -60,6 +60,9 @@ async fn run(mut rx: watch::Receiver<String>) {
 		Ok(osc) => osc,
 		Err(e) => return tracing::error!("failed to start OSC: {e}"),
 	};
+	// Resends of text that reached no client, so a sentence spoken before
+	// discovery finishes isn't lost, without stale text appearing much later.
+	let mut retries = 0;
 	// Ends when the `Chatbox` is dropped.
 	while rx.changed().await.is_ok() {
 		let text = rx.borrow_and_update().clone();
@@ -76,8 +79,13 @@ async fn run(mut rx: watch::Receiver<String>) {
 			.send(OscPacket::Message(message), "VRChat-Client-*")
 			.await
 		{
-			Ok(0) => tracing::debug!("no VRChat client found yet"),
-			Ok(_) => {}
+			Ok(0) if retries < 5 => {
+				tracing::debug!("no VRChat client found yet");
+				retries += 1;
+				rx.mark_changed();
+			}
+			Ok(0) => retries = 0,
+			Ok(_) => retries = 0,
 			Err(e) => tracing::warn!("chatbox send failed: {e}"),
 		}
 		tokio::time::sleep(MIN_INTERVAL).await;
