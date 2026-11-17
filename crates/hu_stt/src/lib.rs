@@ -128,8 +128,87 @@ fn decode(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
 	recognizer.decode(&stream);
 	stream
 		.get_result()
-		.map(|r| r.text.trim().to_owned())
+		.map(|r| fix_words(r.text.trim()))
 		.unwrap_or_default()
+}
+
+/// Words speech recognition hears instead of "Hoppou". The first block is
+/// from ameliend's LolaBeta `user_replacements.yaml` (MIT); the rest are
+/// further near-sounding spellings. Common English words are left out.
+const REPLACEMENTS: &[(&str, &str)] = &[
+	("hopper", "Hoppou"),
+	("habbo", "Hoppou"),
+	("hapu", "Hoppou"),
+	("hoppers", "Hoppous"),
+	("hubble", "Hoppou"),
+	("hop", "Hoppou"),
+	("hippo", "Hoppou"),
+	("harpers", "Hoppous"),
+	// Correct capitalisation of the real word.
+	("hoppou", "Hoppou"),
+	("hoppous", "Hoppous"),
+	// Singular.
+	("hawper", "Hoppou"),
+	("hoppo", "Hoppou"),
+	("hopo", "Hoppou"),
+	("hopou", "Hoppou"),
+	("hoppu", "Hoppou"),
+	("hoppa", "Hoppou"),
+	("hopah", "Hoppou"),
+	("happo", "Hoppou"),
+	("hapo", "Hoppou"),
+	("hapou", "Hoppou"),
+	("hawpo", "Hoppou"),
+	("hawpou", "Hoppou"),
+	("habu", "Hoppou"),
+	// Plural.
+	("hawpers", "Hoppous"),
+	("hoppos", "Hoppous"),
+	("hopos", "Hoppous"),
+	("hopous", "Hoppous"),
+	("hoppus", "Hoppous"),
+	("hoppas", "Hoppous"),
+	("happos", "Hoppous"),
+	("hapos", "Hoppous"),
+	("hapous", "Hoppous"),
+	("hapus", "Hoppous"),
+	("hawpos", "Hoppous"),
+	("hawpous", "Hoppous"),
+	("habbos", "Hoppous"),
+	("hippos", "Hoppous"),
+];
+
+/// Replaces whole words from [`REPLACEMENTS`], ignoring case.
+fn fix_words(text: &str) -> String {
+	let mut out = String::with_capacity(text.len());
+	let mut rest = text;
+	while !rest.is_empty() {
+		let word_len = rest
+			.find(|c: char| !c.is_alphanumeric())
+			.unwrap_or(rest.len());
+		let (word, tail) = rest.split_at(word_len);
+		match REPLACEMENTS
+			.iter()
+			.find(|(from, _)| from.eq_ignore_ascii_case(word))
+		{
+			Some((_, to)) => out.push_str(to),
+			None => out.push_str(word),
+		}
+		let gap_len = tail.find(char::is_alphanumeric).unwrap_or(tail.len());
+		out.push_str(&tail[..gap_len]);
+		rest = &tail[gap_len..];
+	}
+	out
+}
+
+#[test]
+fn fixes_hoppou() {
+	assert_eq!(fix_words("Hopper, hi hoppers!"), "Hoppou, hi Hoppous!");
+	assert_eq!(fix_words("shopper hop."), "shopper Hoppou.");
+	assert_eq!(fix_words("the Hawpers"), "the Hoppous");
+	for (from, _) in REPLACEMENTS {
+		assert_eq!(*from, from.to_lowercase(), "keys must be lowercase");
+	}
 }
 
 fn build<T>(
