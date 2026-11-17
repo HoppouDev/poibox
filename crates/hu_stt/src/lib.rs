@@ -2,7 +2,8 @@
 //! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
 
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 
 use anyhow::{Context, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -33,6 +34,14 @@ pub fn input_devices() -> Vec<String> {
 /// Keeps capture and recognition running; dropping it stops both.
 pub struct Listener {
 	_stream: cpal::Stream,
+	running: Arc<AtomicBool>,
+}
+
+impl Drop for Listener {
+	fn drop(&mut self) {
+		// Audio still buffered may finish decoding; its text must not go out.
+		self.running.store(false, Ordering::Relaxed);
+	}
 }
 
 /// Starts listening on the named device, calling `on_text(text, is_final)` as
@@ -44,7 +53,7 @@ pub fn start(
 	device_name: &str,
 	model_dir: &Path,
 	open: impl Fn() -> bool + Send + 'static,
-	on_text: impl FnMut(String, bool) + Send + 'static,
+	mut on_text: impl FnMut(String, bool) + Send + 'static,
 ) -> anyhow::Result<Listener> {
 	let recognizer = recognizer(model_dir)?;
 	let vad = vad(&model_dir
@@ -71,6 +80,8 @@ pub fn start(
 	};
 	stream.play()?;
 
+	let running = Arc::new(AtomicBool::new(true));
+	let still_running = running.clone();
 	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
 		let chunks = rx.into_iter().map(|mut c| {
@@ -82,10 +93,17 @@ pub fn start(
 				None => c,
 			}
 		});
-		transcribe(&recognizer, &vad, chunks, on_text);
+		transcribe(&recognizer, &vad, chunks, |text, is_final| {
+			if still_running.load(Ordering::Relaxed) {
+				on_text(text, is_final);
+			}
+		});
 	});
 
-	Ok(Listener { _stream: stream })
+	Ok(Listener {
+		_stream: stream,
+		running,
+	})
 }
 
 /// Feeds 16 kHz audio chunks through VAD and the recognizer until they run out.
@@ -121,7 +139,9 @@ fn transcribe(
 				emit(&speech, false);
 			}
 		} else {
+			// Detection ended; a blip too short for a segment must not leak into the next one.
 			since_partial = 0;
+			speech.clear();
 		}
 		drain(&mut emit, &mut speech);
 	}
