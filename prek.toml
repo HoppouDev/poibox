@@ -1,0 +1,22 @@
+# Configuration file for `prek`, a git hook framework written in Rust.
+# See https://prek.j178.dev for more information.
+#:schema https://www.schemastore.org/prek.json
+
+exclude = '^Cargo\.lock$'
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
+  { id = "check-toml" },
+]
+
+# cargo runs at below-normal priority so games (VRChat) don't lag during builds.
+[[repos]]
+repo = "local"
+hooks = [
+  { id = "fmt", name = "rustfmt", entry = "cargo fmt --all --check", language = "system", pass_filenames = false, types = ["rust"] },
+  { id = "clippy", name = "Clippy", entry = "cmd /c start /belownormal /b /wait cargo clippy --workspace -- -D warnings", language = "system", pass_filenames = false, types = ["rust"] },
+  { id = "cog-verify", name = "Conventional commit", entry = "cog verify --file", language = "system", stages = ["commit-msg"] },
+]

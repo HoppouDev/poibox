@@ -1,0 +1,8 @@
+[package]
+name = "hu_fancify"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+unicode_font.workspace = true

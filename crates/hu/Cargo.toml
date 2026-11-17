@@ -1,0 +1,14 @@
+[package]
+name = "hu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Hoppou Utils, a text fancifier"
+
+[[bin]]
+name = "hoppou_utils"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+hu_fancify.workspace = true
