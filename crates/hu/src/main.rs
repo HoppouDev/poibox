@@ -29,10 +29,7 @@ impl Default for App {
 	fn default() -> Self {
 		let devices = hu_stt::input_devices();
 		let saved = Config::load();
-		let mut config = saved.clone();
-		if !devices.contains(&config.device) {
-			config.device = devices.first().cloned().unwrap_or_default();
-		}
+		let config = saved.clone();
 		Self {
 			input: String::new(),
 			devices,
@@ -49,11 +46,20 @@ impl Default for App {
 }
 
 impl App {
+	/// The saved mic if present, else the first one; never written back unless
+	/// the user picks, so an unplugged mic stays remembered.
+	fn device(&self) -> &str {
+		match self.devices.iter().find(|d| **d == self.config.device) {
+			Some(d) => d,
+			None => self.devices.first().map_or("", String::as_str),
+		}
+	}
+
 	fn speech_ui(&mut self, ui: &mut egui::Ui) {
 		let listening = self.listener.is_some();
 		ui.add_enabled_ui(!listening, |ui| {
 			egui::ComboBox::from_label("Microphone")
-				.selected_text(&self.config.device)
+				.selected_text(self.device().to_owned())
 				.show_ui(ui, |ui| {
 					for d in &self.devices {
 						ui.selectable_value(&mut self.config.device, d.clone(), d);
@@ -86,14 +92,16 @@ impl App {
 		self.hand_to_talk
 			.store(self.config.hand_to_talk, Ordering::Relaxed);
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
-		// Keep the hand status current.
-		ui.ctx().request_repaint_after(Duration::from_millis(100));
+		// Keep the hand status current; fast only while it gates speech.
+		let refresh = if listening { 100 } else { 1000 };
+		ui.ctx()
+			.request_repaint_after(Duration::from_millis(refresh));
 		if on && !listening {
 			let (chatbox, heard, ctx) =
 				(self.chatbox.clone(), self.heard.clone(), ui.ctx().clone());
 			let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 			let started = hu_stt::start(
-				&self.config.device,
+				self.device(),
 				&PathBuf::from(&self.config.model_dir),
 				move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 				move |text, _| {
