@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 mod config;
@@ -18,6 +18,8 @@ struct App {
 	saved: Config,
 	chatbox: Arc<hu_osc::Chatbox>,
 	listener: Option<hu_stt::Listener>,
+	/// A listener being started on a worker thread, since loading the model takes seconds.
+	starting: Option<mpsc::Receiver<Result<hu_stt::Listener, String>>>,
 	heard: Arc<Mutex<String>>,
 	error: String,
 	hand: Arc<hu_vr::HandNearHead>,
@@ -39,6 +41,7 @@ impl Default for App {
 			saved,
 			chatbox: Arc::default(),
 			listener: None,
+			starting: None,
 			heard: Arc::default(),
 			error: String::new(),
 		}
@@ -56,7 +59,23 @@ impl App {
 	}
 
 	fn speech_ui(&mut self, ui: &mut egui::Ui) {
-		let listening = self.listener.is_some();
+		if let Some(rx) = &self.starting {
+			match rx.try_recv() {
+				Err(mpsc::TryRecvError::Empty) => {}
+				result => {
+					self.starting = None;
+					match result {
+						Ok(Ok(l)) => self.listener = Some(l),
+						Ok(Err(e)) => self.error = e,
+						Err(_) => self.error = "listener failed to start".into(),
+					}
+				}
+			}
+		}
+		if let Some(e) = self.listener.as_ref().and_then(hu_stt::Listener::error) {
+			(self.listener, self.error) = (None, e);
+		}
+		let listening = self.listener.is_some() || self.starting.is_some();
 		ui.add_enabled_ui(!listening, |ui| {
 			egui::ComboBox::from_label("Microphone")
 				.selected_text(self.device().to_owned())
@@ -72,7 +91,13 @@ impl App {
 		});
 
 		let mut on = listening;
-		ui.checkbox(&mut on, "Speech to chatbox");
+		ui.horizontal(|ui| {
+			ui.checkbox(&mut on, "Speech to chatbox");
+			if self.starting.is_some() {
+				ui.spinner();
+				ui.label("Loading speech model…");
+			}
+		});
 		ui.horizontal(|ui| {
 			ui.checkbox(
 				&mut self.config.hand_to_talk,
@@ -100,22 +125,31 @@ impl App {
 			let (chatbox, heard, ctx) =
 				(self.chatbox.clone(), self.heard.clone(), ui.ctx().clone());
 			let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
-			let started = hu_stt::start(
-				self.device(),
-				&PathBuf::from(&self.config.model_dir),
-				move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
-				move |text, _| {
-					chatbox.set(&hu_fancify::magic(&text));
-					*heard.lock().unwrap() = text;
-					ctx.request_repaint();
-				},
+			let (device, model_dir) = (
+				self.device().to_owned(),
+				PathBuf::from(&self.config.model_dir),
 			);
-			match started {
-				Ok(l) => (self.listener, self.error) = (Some(l), String::new()),
-				Err(e) => self.error = format!("{e:#}"),
-			}
+			let (tx, rx) = mpsc::channel();
+			self.starting = Some(rx);
+			self.error.clear();
+			std::thread::spawn(move || {
+				let repaint = ctx.clone();
+				let started = hu_stt::start(
+					&device,
+					&model_dir,
+					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
+					move |text, _| {
+						chatbox.set(&hu_fancify::magic(&text));
+						*heard.lock().unwrap() = text;
+						ctx.request_repaint();
+					},
+				);
+				// If the user cancelled meanwhile, the listener is dropped here.
+				let _ = tx.send(started.map_err(|e| format!("{e:#}")));
+				repaint.request_repaint();
+			});
 		} else if !on {
-			self.listener = None;
+			(self.listener, self.starting) = (None, None);
 		}
 
 		ui.label(hu_fancify::magic(&self.heard.lock().unwrap()));
