@@ -9,8 +9,11 @@ OSCQuery (enable OSC in VRChat). Chatbox updates go out at most every 1.5 s,
 latest text wins, trimmed to 144 characters.
 
 With **Only while right hand is next to head** ticked (default), it only
-listens while SteamVR tracks your right controller within about 20 cm of the
-headset, like push-to-talk.
+listens while SteamVR tracks your right controller within the set distance of
+the headset (20 cm by default), like push-to-talk.
+
+Settings (mic, model, hand options) are saved to `config.toml` in the
+platform config directory, e.g. `%APPDATA%\hoppou_utils` on Windows.
 
 - `crates/hu` — the egui app (`hoppou_utils` binary)
 - `crates/hu_fancify` — text conversion

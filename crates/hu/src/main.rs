@@ -3,16 +3,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod config;
+
 use eframe::egui;
 use tracing::level_filters::LevelFilter;
 
-const DEFAULT_MODEL: &str = "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
+use config::Config;
 
 struct App {
 	input: String,
 	devices: Vec<String>,
-	device: String,
-	model_dir: String,
+	config: Config,
+	/// What is on disk, to save only when something changed.
+	saved: Config,
 	chatbox: Arc<hu_osc::Chatbox>,
 	listener: Option<hu_stt::Listener>,
 	heard: Arc<Mutex<String>>,
@@ -25,17 +28,22 @@ struct App {
 impl Default for App {
 	fn default() -> Self {
 		let devices = hu_stt::input_devices();
+		let saved = Config::load();
+		let mut config = saved.clone();
+		if !devices.contains(&config.device) {
+			config.device = devices.first().cloned().unwrap_or_default();
+		}
 		Self {
 			input: String::new(),
-			device: devices.first().cloned().unwrap_or_default(),
 			devices,
-			model_dir: DEFAULT_MODEL.into(),
+			hand: hu_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
+			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
+			config,
+			saved,
 			chatbox: Arc::default(),
 			listener: None,
 			heard: Arc::default(),
 			error: String::new(),
-			hand: hu_vr::HandNearHead::spawn(0.20),
-			hand_to_talk: Arc::new(AtomicBool::new(true)),
 		}
 	}
 }
@@ -45,30 +53,39 @@ impl App {
 		let listening = self.listener.is_some();
 		ui.add_enabled_ui(!listening, |ui| {
 			egui::ComboBox::from_label("Microphone")
-				.selected_text(&self.device)
+				.selected_text(&self.config.device)
 				.show_ui(ui, |ui| {
 					for d in &self.devices {
-						ui.selectable_value(&mut self.device, d.clone(), d);
+						ui.selectable_value(&mut self.config.device, d.clone(), d);
 					}
 				});
 			ui.horizontal(|ui| {
 				ui.label("Model");
-				ui.text_edit_singleline(&mut self.model_dir);
+				ui.text_edit_singleline(&mut self.config.model_dir);
 			});
 		});
 
 		let mut on = listening;
 		ui.checkbox(&mut on, "Speech to chatbox");
-		let mut hand_to_talk = self.hand_to_talk.load(Ordering::Relaxed);
 		ui.horizontal(|ui| {
-			ui.checkbox(&mut hand_to_talk, "Only while right hand is next to head");
+			ui.checkbox(
+				&mut self.config.hand_to_talk,
+				"Only while right hand is next to head",
+			);
 			ui.label(match (self.hand.connected(), self.hand.near()) {
 				(false, _) => "(SteamVR not running)",
 				(true, true) => "(hand near head)",
 				(true, false) => "(hand away)",
 			});
 		});
-		self.hand_to_talk.store(hand_to_talk, Ordering::Relaxed);
+		ui.add(
+			egui::Slider::new(&mut self.config.hand_distance_cm, 5.0..=50.0)
+				.suffix(" cm")
+				.text("Hand distance"),
+		);
+		self.hand_to_talk
+			.store(self.config.hand_to_talk, Ordering::Relaxed);
+		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		// Keep the hand status current.
 		ui.ctx().request_repaint_after(Duration::from_millis(100));
 		if on && !listening {
@@ -76,8 +93,8 @@ impl App {
 				(self.chatbox.clone(), self.heard.clone(), ui.ctx().clone());
 			let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 			let started = hu_stt::start(
-				&self.device,
-				&PathBuf::from(&self.model_dir),
+				&self.config.device,
+				&PathBuf::from(&self.config.model_dir),
 				move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 				move |text, _| {
 					chatbox.set(&hu_fancify::magic(&text));
@@ -112,6 +129,11 @@ impl eframe::App for App {
 			ui.separator();
 			self.speech_ui(ui);
 		});
+		// Wait for drags to finish so a slider doesn't write the file every frame.
+		if self.config != self.saved && !ui.input(|i| i.pointer.any_down()) {
+			self.config.save();
+			self.saved = self.config.clone();
+		}
 	}
 }
 
