@@ -12,6 +12,13 @@ hooks = [
   { id = "check-toml" },
 ]
 
+[[repos]]
+repo = "https://github.com/rvben/rumdl-pre-commit"
+rev = "v0.3.0"
+hooks = [
+  { id = "rumdl-check", args = ["--fix", "--no-code-block-tools"] },
+]
+
 # cargo runs at below-normal priority so games (VRChat) don't lag during builds.
 [[repos]]
 repo = "local"
