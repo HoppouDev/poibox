@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use openvr::system::Event;
 use openvr::{
@@ -12,6 +12,10 @@ use openvr::{
 /// How much further out than the trigger distance (metres) the hand must move
 /// to count as away again, so the state doesn't flicker at the edge.
 const HYSTERESIS: f32 = 0.10;
+
+/// If SteamVR dies without sending Quit, poses stop being valid; after this
+/// long, reconnect so a restarted SteamVR is picked up again.
+const DEAD_AFTER: Duration = Duration::from_secs(10);
 
 /// Live SteamVR state, updated by a background thread.
 pub struct HandNearHead {
@@ -65,7 +69,8 @@ impl HandNearHead {
 	}
 }
 
-/// Polls poses until SteamVR quits or the system interface is unavailable.
+/// Polls poses until SteamVR quits, stops tracking the headset for
+/// [`DEAD_AFTER`], or the system interface is unavailable.
 fn watch(context: &openvr::Context, state: &HandNearHead) {
 	let Ok(system) = context.system() else {
 		return;
@@ -73,6 +78,7 @@ fn watch(context: &openvr::Context, state: &HandNearHead) {
 	state.connected.store(true, Ordering::Relaxed);
 	tracing::info!("connected to SteamVR");
 	let mut near = false;
+	let mut head_seen = Instant::now();
 	loop {
 		while let Some((info, _)) =
 			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
@@ -86,6 +92,12 @@ fn watch(context: &openvr::Context, state: &HandNearHead) {
 		let hand =
 			system.tracked_device_index_for_controller_role(TrackedControllerRole::RightHand);
 		let head = &poses[tracked_device_index::HMD.0 as usize];
+		if head.pose_is_valid() {
+			head_seen = Instant::now();
+		} else if head_seen.elapsed() > DEAD_AFTER {
+			tracing::info!("headset not tracked for {DEAD_AFTER:?}; reconnecting to SteamVR");
+			return;
+		}
 		near = match hand.map(|i| &poses[i.0 as usize]) {
 			Some(hand) if hand.pose_is_valid() && head.pose_is_valid() => next_near(
 				near,
