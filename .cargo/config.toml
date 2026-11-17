@@ -1,2 +1,4 @@
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+# sherpa-onnx ships only static-CRT (/MT) Windows libraries; everything else must match.
+rustflags = ["-C", "target-feature=+crt-static"]
