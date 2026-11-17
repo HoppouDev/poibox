@@ -1,0 +1,237 @@
+//! Microphone capture and speech-to-text: Silero VAD splits speech into
+//! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
+
+use std::path::Path;
+use std::sync::mpsc;
+
+use anyhow::{Context, anyhow};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample};
+use sherpa_onnx::{
+	LinearResampler, OfflineRecognizer, OfflineRecognizerConfig, SileroVadModelConfig,
+	VadModelConfig, VoiceActivityDetector,
+};
+
+/// Sample rate both models expect.
+const RATE: i32 = 16_000;
+
+/// While speech continues, re-transcribe it this often (in samples) for live
+/// text; matches the chatbox rate limit, so faster would only waste CPU.
+const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
+
+/// Names of the available input devices.
+pub fn input_devices() -> Vec<String> {
+	let Ok(devices) = cpal::default_host().input_devices() else {
+		return Vec::new();
+	};
+	devices
+		.filter_map(|d| d.description().ok())
+		.map(|d| d.name().to_owned())
+		.collect()
+}
+
+/// Keeps capture and recognition running; dropping it stops both.
+pub struct Listener {
+	_stream: cpal::Stream,
+}
+
+/// Starts listening on the named device, calling `on_text(text, is_final)` as
+/// speech is recognised. `model_dir` holds a NeMo transducer model such as
+/// Parakeet TDT (encoder/decoder/joiner `.onnx` files and `tokens.txt`);
+/// `silero_vad.onnx` must sit next to that directory.
+pub fn start(
+	device_name: &str,
+	model_dir: &Path,
+	on_text: impl FnMut(String, bool) + Send + 'static,
+) -> anyhow::Result<Listener> {
+	let recognizer = recognizer(model_dir)?;
+	let vad = vad(&model_dir
+		.parent()
+		.unwrap_or(model_dir)
+		.join("silero_vad.onnx"))?;
+	let device = cpal::default_host()
+		.input_devices()?
+		.find(|d| d.description().is_ok_and(|n| n.name() == device_name))
+		.with_context(|| format!("input device {device_name:?} not found"))?;
+	let supported = device.default_input_config()?;
+	let config = supported.config();
+	let resampler = match config.sample_rate as i32 {
+		RATE => None,
+		rate => Some(LinearResampler::create(rate, RATE).context("failed to create resampler")?),
+	};
+	let (tx, rx) = mpsc::channel::<Vec<f32>>();
+
+	let stream = match supported.sample_format() {
+		SampleFormat::F32 => build::<f32>(&device, &config, tx)?,
+		SampleFormat::I16 => build::<i16>(&device, &config, tx)?,
+		SampleFormat::U16 => build::<u16>(&device, &config, tx)?,
+		other => return Err(anyhow!("unsupported sample format {other}")),
+	};
+	stream.play()?;
+
+	// The thread ends once the stream is dropped and the channel closes.
+	std::thread::spawn(move || {
+		let chunks = rx.into_iter().map(|c| match &resampler {
+			Some(r) => r.resample(&c, false),
+			None => c,
+		});
+		transcribe(&recognizer, &vad, chunks, on_text);
+	});
+
+	Ok(Listener { _stream: stream })
+}
+
+/// Feeds 16 kHz audio chunks through VAD and the recognizer until they run out.
+fn transcribe(
+	recognizer: &OfflineRecognizer,
+	vad: &VoiceActivityDetector,
+	chunks: impl IntoIterator<Item = Vec<f32>>,
+	mut on_text: impl FnMut(String, bool),
+) {
+	let mut emit = |samples: &[f32], is_final: bool| {
+		let text = decode(recognizer, samples);
+		if !text.is_empty() {
+			on_text(text, is_final);
+		}
+	};
+	// Speech heard so far in the current utterance, for live text.
+	let mut speech = Vec::new();
+	let mut since_partial = 0;
+	let drain = |emit: &mut dyn FnMut(&[f32], bool), speech: &mut Vec<f32>| {
+		while let Some(segment) = vad.front() {
+			vad.pop();
+			speech.clear();
+			emit(segment.samples(), true);
+		}
+	};
+	for chunk in chunks {
+		vad.accept_waveform(&chunk);
+		if vad.detected() {
+			speech.extend_from_slice(&chunk);
+			since_partial += chunk.len();
+			if since_partial >= PARTIAL_EVERY {
+				since_partial = 0;
+				emit(&speech, false);
+			}
+		} else {
+			since_partial = 0;
+		}
+		drain(&mut emit, &mut speech);
+	}
+	vad.flush();
+	drain(&mut emit, &mut speech);
+}
+
+fn decode(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
+	let stream = recognizer.create_stream();
+	stream.accept_waveform(RATE, samples);
+	recognizer.decode(&stream);
+	stream
+		.get_result()
+		.map(|r| r.text.trim().to_owned())
+		.unwrap_or_default()
+}
+
+fn build<T>(
+	device: &cpal::Device,
+	config: &cpal::StreamConfig,
+	tx: mpsc::Sender<Vec<f32>>,
+) -> anyhow::Result<cpal::Stream>
+where
+	T: SizedSample,
+	f32: FromSample<T>,
+{
+	let channels = config.channels as usize;
+	Ok(device.build_input_stream::<T, _, _>(
+		*config,
+		move |data: &[T], _| {
+			// Downmix to mono; sherpa-onnx resamples to the model's rate itself.
+			let mono = data
+				.chunks(channels)
+				.map(|frame| {
+					frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32
+				})
+				.collect();
+			let _ = tx.send(mono);
+		},
+		|e| tracing::error!("microphone stream error: {e}"),
+		None,
+	)?)
+}
+
+fn recognizer(dir: &Path) -> anyhow::Result<OfflineRecognizer> {
+	let mut config = OfflineRecognizerConfig::default();
+	let model = &mut config.model_config;
+	model.transducer.encoder = Some(model_file(dir, "encoder")?);
+	model.transducer.decoder = Some(model_file(dir, "decoder")?);
+	model.transducer.joiner = Some(model_file(dir, "joiner")?);
+	model.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
+	model.model_type = Some("nemo_transducer".into());
+	model.num_threads = 2;
+	config.decoding_method = Some("greedy_search".into());
+	OfflineRecognizer::create(&config).context("failed to load speech model")
+}
+
+fn vad(path: &Path) -> anyhow::Result<VoiceActivityDetector> {
+	anyhow::ensure!(path.is_file(), "VAD model {} not found", path.display());
+	let config = VadModelConfig {
+		silero_vad: SileroVadModelConfig {
+			model: Some(path.to_string_lossy().into_owned()),
+			threshold: 0.5,
+			min_silence_duration: 0.5,
+			min_speech_duration: 0.25,
+			window_size: 512,
+			// Long enough for a full 144-character chatbox message.
+			max_speech_duration: 15.0,
+		},
+		sample_rate: RATE,
+		num_threads: 1,
+		..Default::default()
+	};
+	VoiceActivityDetector::create(&config, 30.0).context("failed to load VAD model")
+}
+
+/// Finds `<prefix>*.onnx` in `dir`, preferring the smaller int8 variant.
+fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
+	let mut files: Vec<_> = std::fs::read_dir(dir)
+		.with_context(|| format!("model directory {} not readable", dir.display()))?
+		.filter_map(|e| e.ok().map(|e| e.path()))
+		.filter(|p| {
+			p.file_name()
+				.and_then(|n| n.to_str())
+				.is_some_and(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
+		})
+		.collect();
+	files.sort_by_key(|p| !p.to_string_lossy().ends_with(".int8.onnx"));
+	files
+		.first()
+		.map(|p| p.to_string_lossy().into_owned())
+		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
+}
+
+/// Needs the models in `models/`; run with `cargo test -p hu_stt -- --ignored`.
+#[test]
+#[ignore]
+fn transcribes_test_wav() {
+	let models = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models"));
+	let recognizer =
+		recognizer(&models.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")).unwrap();
+	let vad = vad(&models.join("silero_vad.onnx")).unwrap();
+	let wav = models.join("sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/test_wavs/0.wav");
+	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
+	assert_eq!(wave.sample_rate(), RATE);
+	// 100 ms chunks plus trailing silence, as a microphone would deliver.
+	let chunk = RATE as usize / 10;
+	let mut chunks: Vec<_> = wave.samples().chunks(chunk).map(<[f32]>::to_vec).collect();
+	chunks.extend(std::iter::repeat_n(vec![0.0; chunk], 20));
+	let mut heard = Vec::new();
+	transcribe(&recognizer, &vad, chunks, |text, is_final| {
+		heard.push((text, is_final))
+	});
+	let (last, is_final) = heard.last().unwrap();
+	assert!(
+		*is_final && last.to_lowercase().contains("yellow lamps"),
+		"heard {heard:?}"
+	);
+	assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
+}
