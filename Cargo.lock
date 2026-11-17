@@ -2280,6 +2280,8 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "hu_fancify",
+ "hu_osc",
+ "hu_stt",
  "tokei",
  "tracing",
  "tracing-subscriber",
