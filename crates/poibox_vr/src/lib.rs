@@ -1,4 +1,4 @@
-//! Detects the right hand held next to the head, using SteamVR tracking.
+//! Detects a hand held next to the head, using SteamVR tracking.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -23,16 +23,19 @@ pub struct HandNearHead {
 	near: AtomicBool,
 	/// Trigger distance in metres, stored as `f32` bits.
 	distance: AtomicU32,
+	/// Watch the left hand instead of the right.
+	left: AtomicBool,
 }
 
 impl HandNearHead {
 	/// Starts watching; keeps retrying until SteamVR is running. The hand counts
 	/// as next to the head within `distance` metres of the headset.
-	pub fn spawn(distance: f32) -> Arc<Self> {
+	pub fn spawn(distance: f32, left: bool) -> Arc<Self> {
 		let state = Arc::new(Self {
 			connected: AtomicBool::new(false),
 			near: AtomicBool::new(false),
 			distance: AtomicU32::new(distance.to_bits()),
+			left: AtomicBool::new(left),
 		});
 		let watcher = state.clone();
 		std::thread::spawn(move || {
@@ -64,6 +67,10 @@ impl HandNearHead {
 		self.distance.store(metres.to_bits(), Ordering::Relaxed);
 	}
 
+	pub fn set_left(&self, left: bool) {
+		self.left.store(left, Ordering::Relaxed);
+	}
+
 	fn distance(&self) -> f32 {
 		f32::from_bits(self.distance.load(Ordering::Relaxed))
 	}
@@ -89,8 +96,11 @@ fn watch(context: &openvr::Context, state: &HandNearHead) {
 			}
 		}
 		let poses = system.device_to_absolute_tracking_pose(TrackingUniverseOrigin::Standing, 0.0);
-		let hand =
-			system.tracked_device_index_for_controller_role(TrackedControllerRole::RightHand);
+		let role = match state.left.load(Ordering::Relaxed) {
+			true => TrackedControllerRole::LeftHand,
+			false => TrackedControllerRole::RightHand,
+		};
+		let hand = system.tracked_device_index_for_controller_role(role);
 		let head = &poses[tracked_device_index::HMD.0 as usize];
 		if head.pose_is_valid() {
 			head_seen = Instant::now();

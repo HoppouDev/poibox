@@ -37,7 +37,7 @@ impl Default for App {
 		Self {
 			devices,
 			outputs: poibox_tts::output_devices(),
-			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
+			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0, false),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			config,
 			saved,
