@@ -1,0 +1,29 @@
+# poibox (app)
+
+The egui window and the glue between the other crates. Binary: `poibox`.
+
+- `main.rs`: `App` holds the UI state. `start()` loads the models on a worker
+  thread (seconds) and hands back a `poibox_stt::Listener` over a channel;
+  `poll()` picks it up each frame. Dropping the listener stops everything,
+  including the `poibox_tts::Speaker` moved into its callback.
+- Settings the listener thread reads while running (push to talk, chatbox on,
+  hand, distance) are mirrored into atomics by `sync()` every frame. Devices,
+  models and speaking are locked while running.
+- `config.rs`: `Config` saved as TOML in `dirs::config_dir()/poibox`.
+  `#[serde(default)]`, so new fields need a default, not a migration. Saved
+  only when changed and no pointer button is down (slider drags).
+- Downloads: `setup_window()` is a second native window (immediate viewport)
+  driven by `poibox_setup::Installer`. It opens on launch when the parts the
+  current settings need are missing; Start is replaced by a download button
+  until they are.
+- `pick()` falls back to the first device without writing it back, so an
+  unplugged device stays remembered.
+- Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
+  warns about every odd mDNS record on the network.
+- `theme.rs`: Catppuccin Mocha with a mauve accent, set by hand because
+  catppuccin-egui stops at egui 0.33. Use its colour constants, not new ones.
+  It also embeds IBM Plex Sans and Mono from `assets/fonts` (SIL OFL; keep
+  `OFL.txt` with them), with egui's fonts as fallbacks.
+- Icons are Lucide SVGs via `egui-lucide`; they need
+  `egui_extras::install_image_loaders` (done in `main`).
+- `ui()` repaints every 100 ms while running (hand status), else every 1 s.

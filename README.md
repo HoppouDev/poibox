@@ -1,53 +1,33 @@
 # poibox
 
-Tiny egui app that turns speech from a chosen microphone into fancify-text's
-"magic" font in the VRChat chatbox: pick the mic, tick **Speech to chatbox**.
-VRChat is found via OSCQuery (enable OSC in VRChat). Chatbox updates go out at
-most every 1.5 s, latest text wins, trimmed to 144 characters.
+Talk, and your words show up in the VRChat chatbox in a ɱαɠιƈ font. It can
+also read them aloud.
 
-With **Only while right hand is next to head** ticked (default), it only
-listens while SteamVR tracks your right controller within the set distance of
-the headset (20 cm by default), like push-to-talk.
+## Install (Windows)
 
-With **Speak finished sentences** ticked, each finished sentence is also read
-aloud on the chosen speaker with Kokoro's `af_bella` voice, pitched up. Pick a
-virtual cable as the speaker to feed it into VRChat's mic.
+Needs [Scoop](https://scoop.sh) and the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+with **Desktop development with C++**.
 
-Settings (mic, speaker, models, hand options) are saved to `config.toml` in the
-platform config directory, e.g. `%APPDATA%\poibox` on Windows.
-
-- `crates/poibox` — the egui app (`poibox` binary)
-- `crates/poibox_fancify` — text conversion
-- `crates/poibox_stt` — mic capture, Silero VAD and Parakeet speech-to-text
-  (sherpa-onnx)
-- `crates/poibox_tts` — Kokoro text-to-speech (sherpa-onnx, eSpeak NG
-  fallback)
-- `crates/poibox_osc` — rate-limited VRChat chatbox sender
-- `crates/poibox_vr` — SteamVR hand-next-to-head detection (OpenVR)
-
-Building needs CMake and the MSVC build tools (for OpenVR).
-
-Speech needs NVIDIA Parakeet TDT 0.6B v2 (English) and Silero VAD in
-`models/`:
-
-```bash
-base=https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models
-model=sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
-mkdir -p models && curl -L "$base/$model.tar.bz2" | tar xj -C models
-curl -L -o models/silero_vad.onnx "$base/silero_vad.onnx"
-```
-
-Speaking needs Kokoro in `models/`:
-
-```bash
-tts=https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models
-curl -L "$tts/kokoro-int8-multi-lang-v1_0.tar.bz2" | tar xj -C models
-```
-
-Speaking also needs [eSpeak NG](https://github.com/espeak-ng/espeak-ng)
-(`scoop install espeak-ng` or its MSI) to pronounce words missing from Kokoro's
-dictionary, such as numbers, names and slang.
-
-```bash
+```powershell
+scoop install git rustup cmake
+rustup default stable
+git clone https://github.com/HoppouDev/poibox
+cd poibox
 cargo run --release
 ```
+
+On first start, poibox asks to download its speech and voice models (about
+630 MB). Click **Download all**. Next time, just run `cargo run --release`
+from the `poibox` folder.
+
+## Use
+
+1. In VRChat, turn on OSC (Action Menu → Options → OSC).
+2. Pick your microphone, then press **Start listening** and talk.
+3. Under **Output**, choose the chatbox, speaking aloud, or both. To have
+   VRChat hear the voice, pick a virtual audio cable as the speaker.
+4. **Push to talk** listens only while your chosen hand is next to your head
+   in SteamVR. Turn it off to always listen.
+
+Settings are remembered between runs.
