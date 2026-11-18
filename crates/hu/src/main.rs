@@ -7,6 +7,8 @@ mod config;
 
 use eframe::egui;
 use tracing::level_filters::LevelFilter;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::prelude::*;
 
 use config::Config;
 
@@ -215,10 +217,14 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-	tracing_subscriber::fmt()
-		.with_max_level(LevelFilter::INFO)
-		.compact()
-		.without_time()
+	tracing_subscriber::registry()
+		.with(tracing_subscriber::fmt::layer().compact().without_time())
+		.with(
+			Targets::new()
+				.with_default(LevelFilter::INFO)
+				// Warns about every odd mDNS record from other devices on the network.
+				.with_target("vrchat_osc::mdns::utils", LevelFilter::OFF),
+		)
 		.init();
 
 	// shortcut: counts the source tree baked in at compile time, so it reports 0 on machines without the repo.
