@@ -14,6 +14,11 @@ pub struct Config {
 	pub hand_to_talk: bool,
 	/// How close (cm) the right hand must be to the headset.
 	pub hand_distance_cm: f32,
+	/// Speak finished sentences aloud.
+	pub speak: bool,
+	/// Speaker name; empty or missing picks the first available one.
+	pub output_device: String,
+	pub tts_model_dir: String,
 }
 
 impl Default for Config {
@@ -23,6 +28,9 @@ impl Default for Config {
 			model_dir: "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8".into(),
 			hand_to_talk: true,
 			hand_distance_cm: 20.0,
+			speak: false,
+			output_device: String::new(),
+			tts_model_dir: "models/kokoro-int8-multi-lang-v1_0".into(),
 		}
 	}
 }

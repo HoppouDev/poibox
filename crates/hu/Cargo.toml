@@ -16,6 +16,7 @@ eframe.workspace = true
 hu_fancify.workspace = true
 hu_osc.workspace = true
 hu_stt.workspace = true
+hu_tts.workspace = true
 hu_vr.workspace = true
 serde.workspace = true
 tokei.workspace = true

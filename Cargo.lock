@@ -2420,6 +2420,7 @@ dependencies = [
  "hu_fancify",
  "hu_osc",
  "hu_stt",
+ "hu_tts",
  "hu_vr",
  "serde",
  "tokei",

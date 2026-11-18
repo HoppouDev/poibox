@@ -13,6 +13,7 @@ use config::Config;
 struct App {
 	input: String,
 	devices: Vec<String>,
+	outputs: Vec<String>,
 	config: Config,
 	/// What is on disk, to save only when something changed.
 	saved: Config,
@@ -35,6 +36,7 @@ impl Default for App {
 		Self {
 			input: String::new(),
 			devices,
+			outputs: hu_tts::output_devices(),
 			hand: hu_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			config,
@@ -49,13 +51,12 @@ impl Default for App {
 }
 
 impl App {
-	/// The saved mic if present, else the first one; never written back unless
-	/// the user picks, so an unplugged mic stays remembered.
 	fn device(&self) -> &str {
-		match self.devices.iter().find(|d| **d == self.config.device) {
-			Some(d) => d,
-			None => self.devices.first().map_or("", String::as_str),
-		}
+		pick(&self.devices, &self.config.device)
+	}
+
+	fn output(&self) -> &str {
+		pick(&self.outputs, &self.config.output_device)
 	}
 
 	fn speech_ui(&mut self, ui: &mut egui::Ui) {
@@ -88,6 +89,18 @@ impl App {
 				ui.label("Model");
 				ui.text_edit_singleline(&mut self.config.model_dir);
 			});
+			ui.checkbox(&mut self.config.speak, "Speak finished sentences");
+			egui::ComboBox::from_label("Speaker")
+				.selected_text(self.output().to_owned())
+				.show_ui(ui, |ui| {
+					for d in &self.outputs {
+						ui.selectable_value(&mut self.config.output_device, d.clone(), d);
+					}
+				});
+			ui.horizontal(|ui| {
+				ui.label("Voice model");
+				ui.text_edit_singleline(&mut self.config.tts_model_dir);
+			});
 		});
 
 		let mut on = listening;
@@ -95,7 +108,7 @@ impl App {
 			ui.checkbox(&mut on, "Speech to chatbox");
 			if self.starting.is_some() {
 				ui.spinner();
-				ui.label("Loading speech model…");
+				ui.label("Loading speech models…");
 			}
 		});
 		ui.horizontal(|ui| {
@@ -129,21 +142,34 @@ impl App {
 				self.device().to_owned(),
 				PathBuf::from(&self.config.model_dir),
 			);
+			let (speak, output, tts_dir) = (
+				self.config.speak,
+				self.output().to_owned(),
+				PathBuf::from(&self.config.tts_model_dir),
+			);
 			let (tx, rx) = mpsc::channel();
 			self.starting = Some(rx);
 			self.error.clear();
 			std::thread::spawn(move || {
 				let repaint = ctx.clone();
-				let started = hu_stt::start(
-					&device,
-					&model_dir,
-					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
-					move |text, _| {
-						chatbox.set(&hu_fancify::magic(&text));
-						*heard.lock().unwrap() = text;
-						ctx.request_repaint();
-					},
-				);
+				let started = speak
+					.then(|| hu_tts::Speaker::start(&tts_dir, &output))
+					.transpose()
+					.and_then(|speaker| {
+						hu_stt::start(
+							&device,
+							&model_dir,
+							move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
+							move |text, is_final| {
+								chatbox.set(&hu_fancify::magic(&text));
+								if let Some(speaker) = speaker.as_ref().filter(|_| is_final) {
+									speaker.say(&text);
+								}
+								*heard.lock().unwrap() = text;
+								ctx.request_repaint();
+							},
+						)
+					});
 				// If the user cancelled meanwhile, the listener is dropped here.
 				let _ = tx.send(started.map_err(|e| format!("{e:#}")));
 				repaint.request_repaint();
@@ -156,6 +182,15 @@ impl App {
 		if !self.error.is_empty() {
 			ui.colored_label(ui.visuals().error_fg_color, &self.error);
 		}
+	}
+}
+
+/// The saved device if present, else the first one; never written back unless
+/// the user picks, so an unplugged device stays remembered.
+fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
+	match devices.iter().find(|d| *d == saved) {
+		Some(d) => d,
+		None => devices.first().map_or("", String::as_str),
 	}
 }
 
