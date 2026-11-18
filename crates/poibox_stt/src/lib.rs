@@ -335,7 +335,7 @@ fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
 		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
 }
 
-/// Needs the models in `models/`; run with `cargo test -p hu_stt -- --ignored`.
+/// Needs the models in `models/`; run with `cargo test -p poibox_stt -- --ignored`.
 #[test]
 #[ignore]
 fn transcribes_test_wav() {

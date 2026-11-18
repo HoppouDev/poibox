@@ -1,11 +1,12 @@
 [package]
-name = "hu_osc"
+name = "poibox_stt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 
 [dependencies]
-tokio.workspace = true
+anyhow.workspace = true
+cpal.workspace = true
+sherpa-onnx.workspace = true
 tracing.workspace = true
-vrchat_osc.workspace = true

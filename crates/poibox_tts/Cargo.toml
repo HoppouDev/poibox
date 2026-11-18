@@ -1,10 +1,13 @@
 [package]
-name = "hu_vr"
+name = "poibox_tts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
 
 [dependencies]
-openvr.workspace = true
+anyhow.workspace = true
+cpal.workspace = true
+libloading.workspace = true
+sherpa-onnx.workspace = true
 tracing.workspace = true

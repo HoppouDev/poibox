@@ -16,13 +16,14 @@ virtual cable as the speaker to feed it into VRChat's mic.
 Settings (mic, speaker, models, hand options) are saved to `config.toml` in the
 platform config directory, e.g. `%APPDATA%\poibox` on Windows.
 
-- `crates/hu` — the egui app (`poibox` binary)
-- `crates/hu_fancify` — text conversion
-- `crates/hu_stt` — mic capture, Silero VAD and Parakeet speech-to-text
+- `crates/poibox` — the egui app (`poibox` binary)
+- `crates/poibox_fancify` — text conversion
+- `crates/poibox_stt` — mic capture, Silero VAD and Parakeet speech-to-text
   (sherpa-onnx)
-- `crates/hu_tts` — Kokoro text-to-speech (sherpa-onnx, eSpeak NG fallback)
-- `crates/hu_osc` — rate-limited VRChat chatbox sender
-- `crates/hu_vr` — SteamVR hand-next-to-head detection (OpenVR)
+- `crates/poibox_tts` — Kokoro text-to-speech (sherpa-onnx, eSpeak NG
+  fallback)
+- `crates/poibox_osc` — rate-limited VRChat chatbox sender
+- `crates/poibox_vr` — SteamVR hand-next-to-head detection (OpenVR)
 
 Building needs CMake and the MSVC build tools (for OpenVR).
 

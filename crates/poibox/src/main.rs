@@ -18,26 +18,26 @@ struct App {
 	config: Config,
 	/// What is on disk, to save only when something changed.
 	saved: Config,
-	chatbox: Arc<hu_osc::Chatbox>,
-	listener: Option<hu_stt::Listener>,
+	chatbox: Arc<poibox_osc::Chatbox>,
+	listener: Option<poibox_stt::Listener>,
 	/// A listener being started on a worker thread, since loading the model takes seconds.
-	starting: Option<mpsc::Receiver<Result<hu_stt::Listener, String>>>,
+	starting: Option<mpsc::Receiver<Result<poibox_stt::Listener, String>>>,
 	heard: Arc<Mutex<String>>,
 	error: String,
-	hand: Arc<hu_vr::HandNearHead>,
+	hand: Arc<poibox_vr::HandNearHead>,
 	/// Only listen while the right hand is next to the head.
 	hand_to_talk: Arc<AtomicBool>,
 }
 
 impl Default for App {
 	fn default() -> Self {
-		let devices = hu_stt::input_devices();
+		let devices = poibox_stt::input_devices();
 		let saved = Config::load();
 		let config = saved.clone();
 		Self {
 			devices,
-			outputs: hu_tts::output_devices(),
-			hand: hu_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
+			outputs: poibox_tts::output_devices(),
+			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			config,
 			saved,
@@ -73,7 +73,7 @@ impl App {
 				}
 			}
 		}
-		if let Some(e) = self.listener.as_ref().and_then(hu_stt::Listener::error) {
+		if let Some(e) = self.listener.as_ref().and_then(poibox_stt::Listener::error) {
 			(self.listener, self.error) = (None, e);
 		}
 		let listening = self.listener.is_some() || self.starting.is_some();
@@ -153,15 +153,15 @@ impl App {
 			std::thread::spawn(move || {
 				let repaint = ctx.clone();
 				let started = speak
-					.then(|| hu_tts::Speaker::start(&tts_dir, &output))
+					.then(|| poibox_tts::Speaker::start(&tts_dir, &output))
 					.transpose()
 					.and_then(|speaker| {
-						hu_stt::start(
+						poibox_stt::start(
 							&device,
 							&model_dir,
 							move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 							move |text, is_final| {
-								chatbox.set(&hu_fancify::magic(&text));
+								chatbox.set(&poibox_fancify::magic(&text));
 								if let Some(speaker) = speaker.as_ref().filter(|_| is_final) {
 									speaker.say(&text);
 								}
@@ -178,7 +178,7 @@ impl App {
 			(self.listener, self.starting) = (None, None);
 		}
 
-		ui.label(hu_fancify::magic(&self.heard.lock().unwrap()));
+		ui.label(poibox_fancify::magic(&self.heard.lock().unwrap()));
 		if !self.error.is_empty() {
 			ui.colored_label(ui.visuals().error_fg_color, &self.error);
 		}

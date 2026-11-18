@@ -2412,69 +2412,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 
 [[package]]
-name = "hu"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "eframe",
- "hu_fancify",
- "hu_osc",
- "hu_stt",
- "hu_tts",
- "hu_vr",
- "serde",
- "tokei",
- "toml 1.2.1+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "hu_fancify"
-version = "0.1.0"
-dependencies = [
- "unicode_font",
-]
-
-[[package]]
-name = "hu_osc"
-version = "0.1.0"
-dependencies = [
- "tokio",
- "tracing",
- "vrchat_osc",
-]
-
-[[package]]
-name = "hu_stt"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cpal",
- "sherpa-onnx",
- "tracing",
-]
-
-[[package]]
-name = "hu_tts"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cpal",
- "libloading",
- "sherpa-onnx",
- "tracing",
-]
-
-[[package]]
-name = "hu_vr"
-version = "0.1.0"
-dependencies = [
- "openvr",
- "tracing",
-]
-
-[[package]]
 name = "humansize"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4049,6 +3986,69 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "poibox"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "eframe",
+ "poibox_fancify",
+ "poibox_osc",
+ "poibox_stt",
+ "poibox_tts",
+ "poibox_vr",
+ "serde",
+ "tokei",
+ "toml 1.2.1+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "poibox_fancify"
+version = "0.1.0"
+dependencies = [
+ "unicode_font",
+]
+
+[[package]]
+name = "poibox_osc"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "tracing",
+ "vrchat_osc",
+]
+
+[[package]]
+name = "poibox_stt"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "sherpa-onnx",
+ "tracing",
+]
+
+[[package]]
+name = "poibox_tts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "libloading",
+ "sherpa-onnx",
+ "tracing",
+]
+
+[[package]]
+name = "poibox_vr"
+version = "0.1.0"
+dependencies = [
+ "openvr",
+ "tracing",
 ]
 
 [[package]]

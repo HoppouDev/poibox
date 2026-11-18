@@ -1,5 +1,5 @@
 [package]
-name = "hu_fancify"
+name = "poibox_fancify"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

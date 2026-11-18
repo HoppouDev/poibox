@@ -24,11 +24,11 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 unicode_font = "0.1.1"
 vrchat_osc = "3.0.0"
-hu_fancify = { path = "crates/hu_fancify" }
-hu_osc = { path = "crates/hu_osc" }
-hu_stt = { path = "crates/hu_stt" }
-hu_tts = { path = "crates/hu_tts" }
-hu_vr = { path = "crates/hu_vr" }
+poibox_fancify = { path = "crates/poibox_fancify" }
+poibox_osc = { path = "crates/poibox_osc" }
+poibox_stt = { path = "crates/poibox_stt" }
+poibox_tts = { path = "crates/poibox_tts" }
+poibox_vr = { path = "crates/poibox_vr" }
 
 # Keep useful backtraces without generating type and local-variable debug info.
 [profile.dev]
