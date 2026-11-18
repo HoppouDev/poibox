@@ -234,7 +234,7 @@ fn main() -> eframe::Result {
 	);
 
 	eframe::run_native(
-		"hoppou_utils",
+		"poibox",
 		eframe::NativeOptions::default(),
 		Box::new(|_| Ok(Box::new(App::default()))),
 	)

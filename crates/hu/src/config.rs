@@ -68,7 +68,7 @@ impl Config {
 }
 
 fn path() -> Option<PathBuf> {
-	Some(dirs::config_dir()?.join("hoppou_utils").join("config.toml"))
+	Some(dirs::config_dir()?.join("poibox").join("config.toml"))
 }
 
 #[test]

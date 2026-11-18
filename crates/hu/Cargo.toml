@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
-description = "Hoppou Utils, speech to VRChat chatbox in a fancy font"
+description = "poibox, speech to VRChat chatbox in a fancy font"
 
 [[bin]]
-name = "hoppou_utils"
+name = "poibox"
 path = "src/main.rs"
 
 [dependencies]

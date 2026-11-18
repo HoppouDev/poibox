@@ -1,4 +1,4 @@
-# hoppou_utils
+# poibox
 
 Tiny egui app that turns speech from a chosen microphone into fancify-text's
 "magic" font in the VRChat chatbox: pick the mic, tick **Speech to chatbox**.
@@ -14,9 +14,9 @@ aloud on the chosen speaker with Kokoro's `af_bella` voice, pitched up. Pick a
 virtual cable as the speaker to feed it into VRChat's mic.
 
 Settings (mic, speaker, models, hand options) are saved to `config.toml` in the
-platform config directory, e.g. `%APPDATA%\hoppou_utils` on Windows.
+platform config directory, e.g. `%APPDATA%\poibox` on Windows.
 
-- `crates/hu` — the egui app (`hoppou_utils` binary)
+- `crates/hu` — the egui app (`poibox` binary)
 - `crates/hu_fancify` — text conversion
 - `crates/hu_stt` — mic capture, Silero VAD and Parakeet speech-to-text
   (sherpa-onnx)
