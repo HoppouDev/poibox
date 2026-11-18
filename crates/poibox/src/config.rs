@@ -15,7 +15,7 @@ pub struct Config {
 	pub hand_to_talk: bool,
 	/// Use the left hand for hand-to-talk instead of the right.
 	pub left_hand: bool,
-	/// How close (cm) the right hand must be to the headset.
+	/// How close (cm) the chosen hand must be to the headset.
 	pub hand_distance_cm: f32,
 	/// Speak finished sentences aloud.
 	pub speak: bool,
@@ -74,14 +74,20 @@ fn path() -> Option<PathBuf> {
 }
 
 #[test]
-fn round_trips_and_fills_missing_fields() {
+fn round_trips_every_option_and_fills_missing_fields() {
+	// Every field differs from its default, so a field that isn't saved fails.
 	let config = Config {
 		device: "Mic".into(),
+		chatbox: false,
+		hand_to_talk: false,
+		left_hand: true,
 		hand_distance_cm: 30.0,
-		..Config::default()
+		speak: true,
+		output_device: "Speaker".into(),
 	};
-	let parsed: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
-	assert!(parsed == config);
+	let text = toml::to_string(&config).unwrap();
+	assert!(toml::from_str::<Config>(&text).unwrap() == config);
+	assert!(text.lines().count() == 7, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.hand_distance_cm, 20.0);

@@ -62,6 +62,14 @@ impl Default for App {
 			setup_open: false,
 		};
 		app.setup_open = !app.ready();
+		// Remember the devices shown on first run. A saved device that is
+		// unplugged stays saved, so it is picked again once it's back.
+		if app.config.device.is_empty() {
+			app.config.device = app.device().to_owned();
+		}
+		if app.config.output_device.is_empty() {
+			app.config.output_device = app.output().to_owned();
+		}
 		app
 	}
 }
@@ -568,6 +576,15 @@ fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
 	match devices.iter().find(|d| *d == saved) {
 		Some(d) => d,
 		None => devices.first().map_or("", String::as_str),
+	}
+}
+
+impl Drop for App {
+	/// Catches a change made in the last frame, such as closing mid-drag.
+	fn drop(&mut self) {
+		if self.config != self.saved {
+			self.config.save();
+		}
 	}
 }
 
