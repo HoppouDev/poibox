@@ -274,6 +274,10 @@ where
 			let _ = tx.send(mono);
 		},
 		move |e| {
+			// A dropped or late buffer under load is a glitch, not a dead stream.
+			if e.kind() == cpal::ErrorKind::Xrun {
+				return tracing::debug!("microphone stream glitch: {e}");
+			}
 			tracing::error!("microphone stream error: {e}");
 			*error.lock().unwrap() = Some(format!("microphone stopped: {e}"));
 		},
