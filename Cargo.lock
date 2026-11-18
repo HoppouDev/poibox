@@ -2455,6 +2455,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hu_tts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "libloading",
+ "sherpa-onnx",
+ "tracing",
+]
+
+[[package]]
 name = "hu_vr"
 version = "0.1.0"
 dependencies = [
