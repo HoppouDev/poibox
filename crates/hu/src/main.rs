@@ -13,7 +13,6 @@ use tracing_subscriber::prelude::*;
 use config::Config;
 
 struct App {
-	input: String,
 	devices: Vec<String>,
 	outputs: Vec<String>,
 	config: Config,
@@ -36,7 +35,6 @@ impl Default for App {
 		let saved = Config::load();
 		let config = saved.clone();
 		Self {
-			input: String::new(),
 			devices,
 			outputs: hu_tts::output_devices(),
 			hand: hu_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0),
@@ -199,13 +197,6 @@ fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
 impl eframe::App for App {
 	fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
 		egui::CentralPanel::default().show(ui, |ui| {
-			ui.text_edit_multiline(&mut self.input);
-			let out = hu_fancify::magic(&self.input);
-			ui.label(&out);
-			if ui.button("Copy").clicked() {
-				ui.ctx().copy_text(out);
-			}
-			ui.separator();
 			self.speech_ui(ui);
 		});
 		// Wait for drags to finish so a slider doesn't write the file every frame.

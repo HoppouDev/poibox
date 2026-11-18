@@ -1,12 +1,9 @@
 # hoppou_utils
 
-Tiny egui app: type text, get it in fancify-text's "magic" font, click **Copy**.
-Fancy Unicode input (e.g. `𝐛𝐨𝐥𝐝`) is normalized to plain first via `unicode_font`.
-
-It can also turn speech from a chosen microphone into magic-font text in the
-VRChat chatbox: pick the mic, tick **Speech to chatbox**. VRChat is found via
-OSCQuery (enable OSC in VRChat). Chatbox updates go out at most every 1.5 s,
-latest text wins, trimmed to 144 characters.
+Tiny egui app that turns speech from a chosen microphone into fancify-text's
+"magic" font in the VRChat chatbox: pick the mic, tick **Speech to chatbox**.
+VRChat is found via OSCQuery (enable OSC in VRChat). Chatbox updates go out at
+most every 1.5 s, latest text wins, trimmed to 144 characters.
 
 With **Only while right hand is next to head** ticked (default), it only
 listens while SteamVR tracks your right controller within the set distance of
