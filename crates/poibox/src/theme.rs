@@ -1,0 +1,57 @@
+//! Catppuccin Mocha with a mauve accent. Written by hand because catppuccin-egui
+//! only supports egui up to 0.33.
+
+use eframe::egui::{self, Color32, Stroke};
+
+pub const MAUVE: Color32 = Color32::from_rgb(0xcb, 0xa6, 0xf7);
+pub const GREEN: Color32 = Color32::from_rgb(0xa6, 0xe3, 0xa1);
+pub const RED: Color32 = Color32::from_rgb(0xf3, 0x8b, 0xa8);
+pub const PEACH: Color32 = Color32::from_rgb(0xfa, 0xb3, 0x87);
+const TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xf4);
+pub const OVERLAY0: Color32 = Color32::from_rgb(0x6c, 0x70, 0x86);
+/// Text on accent-filled buttons.
+pub const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1b);
+const OVERLAY1: Color32 = Color32::from_rgb(0x7f, 0x84, 0x9c);
+const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5b, 0x70);
+const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5a);
+const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
+const BASE: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x2e);
+const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
+
+pub fn apply(ctx: &egui::Context) {
+	let mut v = egui::Visuals::dark();
+	// Text colour comes from the widget strokes, so selected items can use dark text.
+	v.slider_trailing_fill = true;
+	v.hyperlink_color = MAUVE;
+	v.panel_fill = BASE;
+	v.window_fill = BASE;
+	v.window_stroke = Stroke::new(1.0, SURFACE0);
+	v.faint_bg_color = MANTLE;
+	v.extreme_bg_color = MANTLE;
+	v.code_bg_color = MANTLE;
+	v.error_fg_color = RED;
+	v.warn_fg_color = PEACH;
+	v.selection.bg_fill = MAUVE;
+	v.selection.stroke = Stroke::new(1.0, CRUST);
+
+	let w = &mut v.widgets;
+	w.noninteractive.bg_fill = BASE;
+	w.noninteractive.weak_bg_fill = BASE;
+	w.noninteractive.bg_stroke = Stroke::new(1.0, SURFACE0);
+	w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+	for (state, fill) in [
+		(&mut w.inactive, SURFACE0),
+		(&mut w.hovered, SURFACE2),
+		(&mut w.active, SURFACE1),
+		(&mut w.open, SURFACE0),
+	] {
+		state.bg_fill = fill;
+		state.weak_bg_fill = fill;
+		state.fg_stroke = Stroke::new(1.0, TEXT);
+	}
+	w.hovered.bg_stroke = Stroke::new(1.0, OVERLAY1);
+	w.active.bg_stroke = Stroke::new(1.0, MAUVE);
+
+	ctx.set_theme(egui::ThemePreference::Dark);
+	ctx.set_visuals_of(egui::Theme::Dark, v);
+}

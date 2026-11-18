@@ -9,8 +9,11 @@ description = "poibox, speech to VRChat chatbox in a fancy font"
 [dependencies]
 dirs.workspace = true
 eframe.workspace = true
+egui-lucide.workspace = true
+egui_extras.workspace = true
 poibox_fancify.workspace = true
 poibox_osc.workspace = true
+poibox_setup.workspace = true
 poibox_stt.workspace = true
 poibox_tts.workspace = true
 poibox_vr.workspace = true

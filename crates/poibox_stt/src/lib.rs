@@ -335,14 +335,17 @@ fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
 		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
 }
 
-/// Needs the models in `models/`; run with `cargo test -p poibox_stt -- --ignored`.
+/// Needs the models in the data folder and the zipformer test wav in `models/`;
+/// run with `cargo test -p poibox_stt -- --ignored`.
 #[test]
 #[ignore]
 fn transcribes_test_wav() {
+	// Models from poibox's data folder; the test wav from the repo's `models/`.
+	let data =
+		std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("poibox/models");
+	let recognizer = recognizer(&data.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")).unwrap();
+	let vad = vad(&data.join("silero_vad.onnx")).unwrap();
 	let models = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models"));
-	let recognizer =
-		recognizer(&models.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")).unwrap();
-	let vad = vad(&models.join("silero_vad.onnx")).unwrap();
 	let wav = models.join("sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/test_wavs/0.wav");
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
 	assert_eq!(wave.sample_rate(), RATE);

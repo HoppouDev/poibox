@@ -41,9 +41,10 @@ pub struct Speaker {
 }
 
 impl Speaker {
-	/// Loads the model and opens the output device; takes seconds, so call it off the UI thread.
-	pub fn start(model_dir: &Path, device_name: &str) -> anyhow::Result<Self> {
-		let voice = Voice::load(model_dir)?;
+	/// Loads the Kokoro model and eSpeak NG (from `espeak_dir`) and opens the
+	/// output device; takes seconds, so call it off the UI thread.
+	pub fn start(model_dir: &Path, espeak_dir: &Path, device_name: &str) -> anyhow::Result<Self> {
+		let voice = Voice::load(model_dir, espeak_dir)?;
 		let device = cpal::default_host()
 			.output_devices()?
 			.find(|d| d.description().is_ok_and(|n| n.name() == device_name))
@@ -98,14 +99,14 @@ struct Voice {
 }
 
 impl Voice {
-	fn load(model_dir: &Path) -> anyhow::Result<Self> {
+	fn load(model_dir: &Path, espeak_dir: &Path) -> anyhow::Result<Self> {
 		let file = |name: &str| {
 			let path = model_dir.join(name);
 			path.exists()
 				.then(|| path.to_string_lossy().into_owned())
 				.with_context(|| format!("{} not found", path.display()))
 		};
-		espeak::check()?;
+		espeak::check(espeak_dir)?;
 		let lexicon_path = file("lexicon-us-en.txt")?;
 		let tokens_path = file("tokens.txt")?;
 		let config = OfflineTtsConfig {
@@ -231,13 +232,14 @@ where
 }
 
 #[test]
-#[ignore = "needs models/kokoro-int8-multi-lang-v1_0 and eSpeak NG"]
+#[ignore = "needs Kokoro and eSpeak NG downloaded by poibox's setup window"]
 fn speaks_every_word() {
-	let dir = Path::new(concat!(
-		env!("CARGO_MANIFEST_DIR"),
-		"/../../models/kokoro-int8-multi-lang-v1_0"
-	));
-	let voice = Voice::load(dir).unwrap();
+	let data = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("poibox");
+	let voice = Voice::load(
+		&data.join("models/kokoro-int8-multi-lang-v1_0"),
+		&data.join("espeak-ng/eSpeak NG"),
+	)
+	.unwrap();
 	let text = "Hello from Hoppou, and other hoppous. I've got 20 cats at 3:30, okay? \
 		VRChat is gonna be cool, lol. Dr. Smith said it's 50% off.";
 	let phonemes: String = voice

@@ -3,7 +3,7 @@
 //! which follows misaki's espeak fallback.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, anyhow};
@@ -18,23 +18,19 @@ struct Espeak {
 
 static ESPEAK: OnceLock<Result<Mutex<Espeak>, String>> = OnceLock::new();
 
-fn espeak() -> Result<&'static Mutex<Espeak>, &'static str> {
+/// Loads eSpeak NG from `dir` (holding `libespeak-ng.dll` and `espeak-ng-data`)
+/// once per process; without it, words outside Kokoro's lexicon would be silent.
+pub fn check(dir: &Path) -> anyhow::Result<()> {
 	ESPEAK
-		.get_or_init(|| load().map(Mutex::new).map_err(|e| format!("{e:#}")))
+		.get_or_init(|| load(dir).map(Mutex::new).map_err(|e| format!("{e:#}")))
 		.as_ref()
-		.map_err(String::as_str)
-}
-
-/// Loads eSpeak NG once; without it, words outside Kokoro's lexicon would be silent.
-pub fn check() -> anyhow::Result<()> {
-	espeak()
 		.map(drop)
-		.map_err(|e| anyhow!("{e}; install it with `scoop install espeak-ng`"))
+		.map_err(|e| anyhow!("{e}"))
 }
 
-/// Kokoro phonemes for `text`, or `None` if eSpeak NG isn't available.
+/// Kokoro phonemes for `text`, or `None` if eSpeak NG isn't loaded.
 pub fn phonemes(text: &str) -> Option<String> {
-	let espeak = espeak().ok()?.lock().unwrap();
+	let espeak = ESPEAK.get()?.as_ref().ok()?.lock().unwrap();
 	let text = CString::new(text).ok()?;
 	let mut ptr = text.as_ptr().cast::<c_void>();
 	let mut ipa = String::new();
@@ -56,31 +52,12 @@ pub fn phonemes(text: &str) -> Option<String> {
 	Some(to_kokoro(&ipa))
 }
 
-fn load() -> anyhow::Result<Espeak> {
-	// Where scoop and the MSI install it; scoop's ESPEAK_DATA_PATH only reaches terminals opened later.
-	let env = |name| std::env::var_os(name).map(PathBuf::from);
-	let dirs = [
-		env("ESPEAK_DATA_PATH").and_then(|data| Some(data.parent()?.to_owned())),
-		env("SCOOP")
-			.or_else(|| Some(env("USERPROFILE")?.join("scoop")))
-			.map(|scoop| scoop.join(r"apps\espeak-ng\current")),
-		env("ProgramFiles").map(|programs| programs.join("eSpeak NG")),
-	];
+fn load(dir: &Path) -> anyhow::Result<Espeak> {
+	let dll = dir.join("libespeak-ng.dll");
 	// SAFETY: loading eSpeak NG runs only its own initialisers.
-	let (lib, data) = dirs
-		.into_iter()
-		.flatten()
-		.find_map(|dir| {
-			let lib = unsafe { Library::new(dir.join("libespeak-ng.dll")) }.ok()?;
-			Some((lib, Some(dir)))
-		})
-		.or_else(|| Some((unsafe { Library::new("libespeak-ng.dll") }.ok()?, None)))
-		.context("eSpeak NG (libespeak-ng.dll) not found")?;
-	// The directory holding espeak-ng-data, or null for eSpeak's default.
-	let data = data
-		.filter(|dir| dir.join("espeak-ng-data").is_dir())
-		.map(|dir| CString::new(dir.to_string_lossy().into_owned()))
-		.transpose()?;
+	let lib = unsafe { Library::new(&dll) }
+		.with_context(|| format!("eSpeak NG not found at {}", dll.display()))?;
+	let data = CString::new(dir.to_string_lossy().into_owned())?;
 	// SAFETY: signatures match espeak-ng's speak_lib.h.
 	unsafe {
 		let initialize = *lib
@@ -90,9 +67,8 @@ fn load() -> anyhow::Result<Espeak> {
 		let set_voice =
 			*lib.get::<unsafe extern "C" fn(*const c_char) -> c_int>(b"espeak_SetVoiceByName")?;
 		let text_to_phonemes = *lib.get::<TextToPhonemes>(b"espeak_TextToPhonemes")?;
-		// Synchronous output mode, default buffer, no options.
-		let path = data.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
-		if initialize(2, 0, path, 0) < 0 {
+		// Synchronous output mode, default buffer, data next to the DLL, no options.
+		if initialize(2, 0, data.as_ptr(), 0) < 0 {
 			return Err(anyhow!("eSpeak NG failed to initialise"));
 		}
 		if set_voice(c"en-us".as_ptr()) != 0 {

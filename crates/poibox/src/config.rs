@@ -9,28 +9,30 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
 	/// Microphone name; empty or missing picks the first available one.
 	pub device: String,
-	pub model_dir: String,
-	/// Only listen while the right hand is next to the head.
+	/// Send recognised text to the VRChat chatbox.
+	pub chatbox: bool,
+	/// Only listen while the chosen hand is next to the head.
 	pub hand_to_talk: bool,
+	/// Use the left hand for hand-to-talk instead of the right.
+	pub left_hand: bool,
 	/// How close (cm) the right hand must be to the headset.
 	pub hand_distance_cm: f32,
 	/// Speak finished sentences aloud.
 	pub speak: bool,
 	/// Speaker name; empty or missing picks the first available one.
 	pub output_device: String,
-	pub tts_model_dir: String,
 }
 
 impl Default for Config {
 	fn default() -> Self {
 		Self {
 			device: String::new(),
-			model_dir: "models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8".into(),
+			chatbox: true,
 			hand_to_talk: true,
+			left_hand: false,
 			hand_distance_cm: 20.0,
 			speak: false,
 			output_device: String::new(),
-			tts_model_dir: "models/kokoro-int8-multi-lang-v1_0".into(),
 		}
 	}
 }
