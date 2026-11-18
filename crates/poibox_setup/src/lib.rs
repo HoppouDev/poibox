@@ -6,8 +6,10 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
+use sha2::{Digest, Sha256};
 
 const ASR: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models";
 const TTS: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models";
@@ -101,28 +103,41 @@ impl Part {
 		}
 	}
 
+	fn url(self) -> String {
+		match self {
+			Part::Speech => format!("{ASR}/{PARAKEET}.tar.bz2"),
+			Part::Vad => format!("{ASR}/silero_vad.onnx"),
+			Part::Voice => format!("{TTS}/{KOKORO}.tar.bz2"),
+			Part::Espeak => ESPEAK.to_owned(),
+		}
+	}
+
+	/// SHA-256 of the download, checked before anything from it is used.
+	/// From GitHub's asset digests; eSpeak NG's MSI has none, so it was hashed here.
+	fn sha256(self) -> &'static str {
+		match self {
+			Part::Speech => "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+			Part::Vad => "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+			Part::Voice => "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+			Part::Espeak => "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
+		}
+	}
+
 	fn install(self, paths: &Paths, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
 		let models = paths.data.join("models");
+		let body = download(&self.url(), self.sha256(), progress)?;
 		match self {
-			Part::Speech => unpack(
-				&format!("{ASR}/{PARAKEET}.tar.bz2"),
-				&models,
-				PARAKEET,
-				progress,
-			),
+			Part::Speech => unpack(body, &models, PARAKEET),
+			Part::Voice => unpack(body, &models, KOKORO),
 			Part::Vad => {
-				let mut file = Vec::new();
-				download(&format!("{ASR}/silero_vad.onnx"), progress)?.read_to_end(&mut file)?;
+				let bytes = body.into_bytes()?;
 				fs::create_dir_all(&models)?;
-				Ok(fs::write(models.join("silero_vad.onnx"), file)?)
+				// Written beside and renamed, so a cut-off write never looks installed.
+				let partial = models.join("silero_vad.onnx.partial");
+				fs::write(&partial, bytes)?;
+				Ok(fs::rename(partial, models.join("silero_vad.onnx"))?)
 			}
-			Part::Voice => unpack(
-				&format!("{TTS}/{KOKORO}.tar.bz2"),
-				&models,
-				KOKORO,
-				progress,
-			),
-			Part::Espeak => install_espeak(&paths.data, progress),
+			Part::Espeak => install_espeak(&paths.data, &body.into_bytes()?),
 		}
 	}
 }
@@ -167,6 +182,19 @@ impl Installer {
 			.find(|(p, _)| *p == part)
 			.map(|(_, s)| s.clone())
 			.unwrap_or(State::Missing)
+	}
+
+	/// Rechecks the disk for parts not being installed, so a deleted folder
+	/// shows as missing again.
+	pub fn refresh(&self, paths: &Paths) {
+		for (part, state) in self.states.lock().unwrap().iter_mut() {
+			if matches!(state, State::Installed | State::Missing) {
+				*state = match part.installed(paths) {
+					true => State::Installed,
+					false => State::Missing,
+				};
+			}
+		}
 	}
 
 	pub fn busy(&self) -> bool {
@@ -216,9 +244,19 @@ impl Installer {
 	}
 }
 
-/// Body of `url`, reporting the fraction read so far.
-fn download<'a>(url: &str, progress: &'a dyn Fn(f32)) -> anyhow::Result<impl Read + 'a> {
-	let response = ureq::get(url)
+/// Body of `url`, reporting the fraction read so far; the bytes are checked
+/// against `sha256` once read with [`Counted::into_bytes`] or [`Counted::verify`].
+fn download<'a>(
+	url: &str,
+	sha256: &'static str,
+	progress: &'a dyn Fn(f32),
+) -> anyhow::Result<Counted<'a>> {
+	// Without a read timeout a stalled connection would block the installer forever.
+	let response = ureq::AgentBuilder::new()
+		.timeout_connect(Duration::from_secs(15))
+		.timeout_read(Duration::from_secs(30))
+		.build()
+		.get(url)
 		.call()
 		.with_context(|| format!("downloading {url}"))?;
 	let total = response
@@ -231,20 +269,49 @@ fn download<'a>(url: &str, progress: &'a dyn Fn(f32)) -> anyhow::Result<impl Rea
 		total,
 		last: 0.0,
 		progress,
+		hasher: Sha256::new(),
+		sha256,
 	})
 }
 
-struct Counted<'a, R> {
-	inner: R,
+struct Counted<'a> {
+	inner: Box<dyn Read + Send + Sync>,
 	read: u64,
 	total: u64,
 	last: f32,
 	progress: &'a dyn Fn(f32),
+	hasher: Sha256,
+	sha256: &'static str,
 }
 
-impl<R: Read> Read for Counted<'_, R> {
+impl Counted<'_> {
+	/// Reads anything left and fails unless the whole download matches its hash.
+	fn verify(mut self) -> anyhow::Result<()> {
+		std::io::copy(&mut self, &mut std::io::sink())?;
+		let hash: String = self
+			.hasher
+			.finalize()
+			.iter()
+			.map(|b| format!("{b:02x}"))
+			.collect();
+		if hash != self.sha256 {
+			bail!("download is corrupt or changed (SHA-256 {hash}); try again");
+		}
+		Ok(())
+	}
+
+	fn into_bytes(mut self) -> anyhow::Result<Vec<u8>> {
+		let mut bytes = Vec::new();
+		self.read_to_end(&mut bytes)?;
+		self.verify()?;
+		Ok(bytes)
+	}
+}
+
+impl Read for Counted<'_> {
 	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
 		let n = self.inner.read(buf)?;
+		self.hasher.update(&buf[..n]);
 		self.read += n as u64;
 		if self.total > 0 {
 			let fraction = self.read as f32 / self.total as f32;
@@ -259,15 +326,14 @@ impl<R: Read> Read for Counted<'_, R> {
 }
 
 /// Streams a `.tar.bz2` holding `name/` into `dir/name`, via a temporary
-/// folder so a cancelled download never looks installed.
-fn unpack(url: &str, dir: &Path, name: &str, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
+/// folder so a cancelled or corrupt download never looks installed.
+fn unpack(body: Counted, dir: &Path, name: &str) -> anyhow::Result<()> {
 	let tmp = dir.join(format!(".{name}.partial"));
 	let _ = fs::remove_dir_all(&tmp);
 	fs::create_dir_all(&tmp)?;
-	let body = download(url, progress)?;
-	tar::Archive::new(bzip2::read::BzDecoder::new(body))
-		.unpack(&tmp)
-		.context("unpacking")?;
+	let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(body));
+	archive.unpack(&tmp).context("unpacking")?;
+	archive.into_inner().into_inner().verify()?;
 	let target = dir.join(name);
 	let _ = fs::remove_dir_all(&target);
 	fs::rename(tmp.join(name), &target)?;
@@ -276,7 +342,7 @@ fn unpack(url: &str, dir: &Path, name: &str, progress: &dyn Fn(f32)) -> anyhow::
 
 /// eSpeak NG only ships an MSI; an administrative install (`msiexec /a`)
 /// unpacks it to a folder without admin rights or touching the system.
-fn install_espeak(data: &Path, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
+fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 	// Windows Installer failed to open (1619) an MSI saved in the data folder
 	// in testing, while one in the temp folder works.
 	let nanos = std::time::SystemTime::now()
@@ -284,10 +350,8 @@ fn install_espeak(data: &Path, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
 		.unwrap_or_default()
 		.as_nanos();
 	let msi = std::env::temp_dir().join(format!("poibox-espeak-ng-{nanos}.msi"));
-	let mut bytes = Vec::new();
-	download(ESPEAK, progress)?.read_to_end(&mut bytes)?;
 	fs::create_dir_all(data)?;
-	fs::write(&msi, bytes)?;
+	fs::write(&msi, msi_bytes)?;
 	let tmp = data.join(".espeak-ng.partial");
 	let _ = fs::remove_dir_all(&tmp);
 	let status = Command::new("msiexec")

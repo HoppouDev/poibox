@@ -4,7 +4,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use anyhow::{Context, anyhow};
 use libloading::Library;
@@ -16,21 +16,23 @@ struct Espeak {
 	text_to_phonemes: TextToPhonemes,
 }
 
-static ESPEAK: OnceLock<Result<Mutex<Espeak>, String>> = OnceLock::new();
+/// Loaded once and kept for the process; a failed load is retried next time.
+static ESPEAK: Mutex<Option<Espeak>> = Mutex::new(None);
 
 /// Loads eSpeak NG from `dir` (holding `libespeak-ng.dll` and `espeak-ng-data`)
-/// once per process; without it, words outside Kokoro's lexicon would be silent.
+/// unless already loaded; without it, words outside Kokoro's lexicon would be silent.
 pub fn check(dir: &Path) -> anyhow::Result<()> {
-	ESPEAK
-		.get_or_init(|| load(dir).map(Mutex::new).map_err(|e| format!("{e:#}")))
-		.as_ref()
-		.map(drop)
-		.map_err(|e| anyhow!("{e}"))
+	let mut espeak = ESPEAK.lock().unwrap();
+	if espeak.is_none() {
+		*espeak = Some(load(dir)?);
+	}
+	Ok(())
 }
 
 /// Kokoro phonemes for `text`, or `None` if eSpeak NG isn't loaded.
 pub fn phonemes(text: &str) -> Option<String> {
-	let espeak = ESPEAK.get()?.as_ref().ok()?.lock().unwrap();
+	let espeak = ESPEAK.lock().unwrap();
+	let espeak = espeak.as_ref()?;
 	let text = CString::new(text).ok()?;
 	let mut ptr = text.as_ptr().cast::<c_void>();
 	let mut ipa = String::new();

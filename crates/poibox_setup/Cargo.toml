@@ -9,6 +9,7 @@ license-file.workspace = true
 anyhow.workspace = true
 bzip2.workspace = true
 dirs.workspace = true
+sha2.workspace = true
 tar.workspace = true
 tracing.workspace = true
 ureq.workspace = true

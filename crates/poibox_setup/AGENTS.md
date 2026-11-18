@@ -8,6 +8,11 @@ Downloads what poibox needs into the data folder
   the app passes those to `poibox_stt` and `poibox_tts`.
 - `Installer::install_missing` runs on a background thread, one part at a
   time; the UI polls `states()`.
+- Every download is checked against a pinned SHA-256 (`Part::sha256`) before
+  it is used; the archive is unpacked to a `.partial` folder first and only
+  renamed once the hash matches. Updating a URL means updating its hash.
+- `ureq` has 15 s connect and 30 s read timeouts, so a stalled download fails
+  instead of hanging.
 - Archives (`.tar.bz2`) are streamed from `ureq` through `bzip2` into `tar`,
   unpacked into a `.partial` folder and renamed, so an interrupted download
   never looks installed.

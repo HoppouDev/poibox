@@ -212,7 +212,12 @@ impl App {
 			if self.running() {
 				(self.listener, self.starting) = (None, None);
 			} else {
-				self.start(ui.ctx());
+				// Files may have been deleted since launch.
+				self.installer.refresh(&self.paths);
+				match self.ready() {
+					true => self.start(ui.ctx()),
+					false => self.setup_open = true,
+				}
 			}
 		}
 	}
@@ -285,21 +290,21 @@ impl App {
 		let shown = self.device().to_owned();
 		section(ui, Lucide::Mic, "Microphone", |ui| {
 			ui.add_enabled_ui(!locked, |ui| {
-				ui.horizontal(|ui| {
+				// Refresh button first from the right, so the list takes exactly what's left.
+				let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+				let layout = egui::Layout::right_to_left(egui::Align::Center);
+				ui.allocate_ui_with_layout(row, layout, |ui| {
 					let refresh = egui::Button::image(
 						Lucide::RefreshCw
 							.size(14.0)
 							.color(ui.visuals().text_color())
 							.image(),
 					);
-					// Room for the refresh button on the right.
-					ui.allocate_ui(egui::vec2(ui.available_width() - 34.0, 24.0), |ui| {
-						combo(ui, "mic", &self.devices, &mut self.config.device, &shown);
-					});
 					if ui.add(refresh).on_hover_text("Refresh devices").clicked() {
 						self.devices = poibox_stt::input_devices();
 						self.outputs = poibox_tts::output_devices();
 					}
+					combo(ui, "mic", &self.devices, &mut self.config.device, &shown);
 				});
 			});
 		});
@@ -322,10 +327,18 @@ impl App {
 				});
 				ui.end_row();
 				ui.label("Distance");
-				ui.spacing_mut().slider_width = ui.available_width() - 70.0;
-				ui.add(
-					egui::Slider::new(&mut self.config.hand_distance_cm, 5.0..=50.0).suffix(" cm"),
-				);
+				// Value box first from the right, so the slider takes exactly what's left.
+				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+					let range = 5.0..=50.0;
+					let distance = &mut self.config.hand_distance_cm;
+					ui.add(
+						egui::DragValue::new(distance)
+							.range(range.clone())
+							.suffix(" cm"),
+					);
+					ui.spacing_mut().slider_width = ui.available_width();
+					ui.add(egui::Slider::new(distance, range).show_value(false));
+				});
 				ui.end_row();
 			});
 			let (icon, color, text) = self.mic_state();
@@ -376,6 +389,9 @@ impl App {
 	fn setup_window(&mut self, ctx: &egui::Context) {
 		if !self.setup_open {
 			return;
+		}
+		if !self.installer.busy() {
+			self.installer.refresh(&self.paths);
 		}
 		ctx.show_viewport_immediate(
 			egui::ViewportId::from_hash_of("downloads"),
@@ -573,8 +589,8 @@ fn combo(ui: &mut egui::Ui, id: &str, options: &[String], value: &mut String, sh
 		});
 }
 
-/// The saved device if present, else the first one; never written back unless
-/// the user picks, so an unplugged device stays remembered.
+/// The saved device if present, else the first one. Only an empty saved name
+/// is replaced (on first run), so an unplugged device stays remembered.
 fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
 	match devices.iter().find(|d| *d == saved) {
 		Some(d) => d,

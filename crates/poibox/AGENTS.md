@@ -16,8 +16,13 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   driven by `poibox_setup::Installer`. It opens on launch when the parts the
   current settings need are missing; Start is replaced by a download button
   until they are.
-- `pick()` falls back to the first device without writing it back, so an
-  unplugged device stays remembered.
+- `pick()` falls back to the first device; only an empty saved name (first
+  run) is replaced, so an unplugged device stays remembered.
+- The Installer's states are rechecked against the disk while the downloads
+  window is open and when Start is pressed.
+- Rows with a control beside a full-width one (mic list and refresh, distance
+  slider and value) use a right-to-left layout so the wide one takes exactly
+  what's left. A guessed width that overflows widens every card after it.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
 - `theme.rs`: Catppuccin Mocha with a mauve accent, set by hand because
