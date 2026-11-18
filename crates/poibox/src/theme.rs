@@ -1,7 +1,9 @@
 //! Catppuccin Mocha with a mauve accent. Written by hand because catppuccin-egui
 //! only supports egui up to 0.33.
 
-use eframe::egui::{self, Color32, Stroke};
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Stroke};
 
 pub const MAUVE: Color32 = Color32::from_rgb(0xcb, 0xa6, 0xf7);
 pub const GREEN: Color32 = Color32::from_rgb(0xa6, 0xe3, 0xa1);
@@ -19,6 +21,7 @@ const BASE: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x2e);
 const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
 
 pub fn apply(ctx: &egui::Context) {
+	fonts(ctx);
 	let mut v = egui::Visuals::dark();
 	// Text colour comes from the widget strokes, so selected items can use dark text.
 	v.slider_trailing_fill = true;
@@ -54,4 +57,33 @@ pub fn apply(ctx: &egui::Context) {
 
 	ctx.set_theme(egui::ThemePreference::Dark);
 	ctx.set_visuals_of(egui::Theme::Dark, v);
+}
+
+/// IBM Plex (SIL OFL, see `assets/fonts/OFL.txt`) for all text, embedded in the
+/// binary. egui's own fonts stay as fallbacks for symbols Plex lacks, such as
+/// some magic-font letters.
+fn fonts(ctx: &egui::Context) {
+	let mut fonts = FontDefinitions::default();
+	for (name, family, bytes) in [
+		(
+			"IBM Plex Sans",
+			FontFamily::Proportional,
+			&include_bytes!("../assets/fonts/IBMPlexSans.ttf")[..],
+		),
+		(
+			"IBM Plex Mono",
+			FontFamily::Monospace,
+			&include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")[..],
+		),
+	] {
+		fonts
+			.font_data
+			.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
+		fonts
+			.families
+			.entry(family)
+			.or_default()
+			.insert(0, name.to_owned());
+	}
+	ctx.set_fonts(fonts);
 }
