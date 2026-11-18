@@ -4023,6 +4023,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "poibox_setup"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bzip2 0.6.1",
+ "dirs",
+ "tar",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
 name = "poibox_stt"
 version = "0.1.0"
 dependencies = [

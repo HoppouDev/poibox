@@ -1,0 +1,14 @@
+[package]
+name = "poibox_setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bzip2.workspace = true
+dirs.workspace = true
+tar.workspace = true
+tracing.workspace = true
+ureq.workspace = true
