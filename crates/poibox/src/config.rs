@@ -12,6 +12,8 @@ pub struct Config {
 	pub device: String,
 	/// Send recognised text to the VRChat chatbox.
 	pub chatbox: bool,
+	/// Wait for a finished utterance before updating the chatbox and preview.
+	pub wait_for_sentence: bool,
 	/// Unicode font used for chatbox text and the transcript preview.
 	pub font: Font,
 	/// Only listen while the chosen hand is next to the head.
@@ -31,6 +33,7 @@ impl Default for Config {
 		Self {
 			device: String::new(),
 			chatbox: true,
+			wait_for_sentence: true,
 			font: Font::default(),
 			hand_to_talk: true,
 			left_hand: false,
@@ -83,6 +86,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	let config = Config {
 		device: "Mic".into(),
 		chatbox: false,
+		wait_for_sentence: false,
 		font: Font::Default,
 		hand_to_talk: false,
 		left_hand: true,
@@ -92,11 +96,19 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
-	assert!(text.lines().count() == 8, "{text}");
+	assert!(text.lines().count() == 9, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
+	assert!(partial.wait_for_sentence);
+	let old: Config = toml::from_str(&text.replace("wait_for_sentence = false\n", "")).unwrap();
+	assert!(
+		old == Config {
+			wait_for_sentence: true,
+			..config.clone()
+		}
+	);
 	for font in Font::ALL {
 		let config = Config {
 			font,

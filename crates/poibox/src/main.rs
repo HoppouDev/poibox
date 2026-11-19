@@ -36,6 +36,7 @@ struct App {
 	/// Live copies of settings the listener thread reads while running.
 	hand_to_talk: Arc<AtomicBool>,
 	send_chatbox: Arc<AtomicBool>,
+	wait_for_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
 	paths: Paths,
 	installer: Installer,
@@ -56,6 +57,7 @@ impl Default for App {
 			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0, config.left_hand),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
+			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
 			font: Arc::new(Mutex::new(config.font)),
 			config,
 			saved,
@@ -116,6 +118,7 @@ impl App {
 
 	fn start(&mut self, ctx: &egui::Context) {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
+		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
@@ -137,6 +140,9 @@ impl App {
 						&model_dir,
 						move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 						move |text, is_final| {
+							if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
+								return;
+							}
 							if send_chatbox.load(Ordering::Relaxed) {
 								let font = *font.lock().unwrap();
 								chatbox.set(&font.apply(&text));
@@ -351,6 +357,13 @@ impl App {
 		let shown = self.output().to_owned();
 		section(ui, Lucide::MessageSquareText, "Output", |ui| {
 			ui.checkbox(&mut self.config.chatbox, "Send text to the VRChat chatbox");
+			ui.checkbox(
+				&mut self.config.wait_for_sentence,
+				"Wait for a finished sentence",
+			)
+			.on_hover_text(
+				"Update the chatbox and preview after a pause ends your utterance. Turn off for live text that may be revised as you speak.",
+			);
 			form(ui, "chatbox font", |ui| {
 				ui.label("Chatbox font");
 				egui::ComboBox::from_id_salt("chatbox font")
@@ -559,6 +572,8 @@ impl App {
 		let relaxed = Ordering::Relaxed;
 		self.hand_to_talk.store(self.config.hand_to_talk, relaxed);
 		self.send_chatbox.store(self.config.chatbox, relaxed);
+		self.wait_for_sentence
+			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);

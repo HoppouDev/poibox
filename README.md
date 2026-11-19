@@ -69,6 +69,10 @@ from the `poibox` folder.
    use a PipeWire virtual sink and select its monitor as VRChat's microphone;
    a graph tool such as qpwgraph can route the audio. VRChat running through
    Proton can receive chatbox OSC on the same machine.
+   **Wait for a finished sentence** is on by default: the chatbox and preview
+   update after a pause, so others don't see unfinished text that may change
+   meaning. Turn it off for live updates. Pauses determine sentence boundaries;
+   continuous speech can be split after 15 seconds.
    **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
    Look-alike replaces 35 upper/lowercase letters with matching Unicode
    alternatives, preserving capitalization and leaving other letters unchanged.

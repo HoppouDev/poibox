@@ -7,8 +7,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   `poll()` picks it up each frame. Dropping the listener stops everything,
   including the `poibox_tts::Speaker` moved into its callback.
 - Settings the listener thread reads while running (push to talk, chatbox on,
-  hand, distance) are mirrored into atomics by `sync()` every frame. Devices,
-  models and speaking are locked while running.
+  wait for sentence, hand, distance) are mirrored into atomics by `sync()` every
+  frame. Devices, models and speaking are locked while running.
+- `wait_for_sentence` defaults to true, including for older configs. The STT
+  callback ignores partials before updating either OSC or the preview; disabling
+  it restores live updates. Finality comes from VAD (a pause or the 15 s segment
+  cap), not punctuation. TTS always receives only finals.
 - The chatbox font is saved as `Config::font` and mirrored into a mutex by
   `sync()` so it can change while listening. The transcript uses the same
   `Font::apply` conversion; TTS continues to receive the original text.
