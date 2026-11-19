@@ -13,6 +13,7 @@ const TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xf4);
 pub const OVERLAY0: Color32 = Color32::from_rgb(0x6c, 0x70, 0x86);
 /// Text on accent-filled buttons.
 pub const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1b);
+pub const CHATBOX_FONT: &str = "Noto Sans";
 const OVERLAY1: Color32 = Color32::from_rgb(0x7f, 0x84, 0x9c);
 const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5b, 0x70);
 const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5a);
@@ -59,11 +60,14 @@ pub fn apply(ctx: &egui::Context) {
 	ctx.set_visuals_of(egui::Theme::Dark, v);
 }
 
-/// IBM Plex (SIL OFL, see `assets/fonts/OFL.txt`) for all text, embedded in the
-/// binary. egui's own fonts stay as fallbacks for symbols Plex lacks, such as
-/// some magic-font letters.
+/// Embedded IBM Plex for the UI and Noto Sans for the chatbox preview (SIL OFL,
+/// see `assets/fonts`). egui's own fonts stay as fallbacks for missing glyphs.
 fn fonts(ctx: &egui::Context) {
 	let mut fonts = FontDefinitions::default();
+	fonts.families.insert(
+		FontFamily::Name(CHATBOX_FONT.into()),
+		fonts.families[&FontFamily::Proportional].clone(),
+	);
 	for (name, family, bytes) in [
 		(
 			"IBM Plex Sans",
@@ -74,6 +78,11 @@ fn fonts(ctx: &egui::Context) {
 			"IBM Plex Mono",
 			FontFamily::Monospace,
 			&include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf")[..],
+		),
+		(
+			CHATBOX_FONT,
+			FontFamily::Name(CHATBOX_FONT.into()),
+			&include_bytes!("../assets/fonts/NotoSans-Regular.ttf")[..],
 		),
 	] {
 		fonts

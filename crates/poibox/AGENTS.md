@@ -32,6 +32,17 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   catppuccin-egui stops at egui 0.33. Use its colour constants, not new ones.
   It also embeds IBM Plex Sans and Mono from `assets/fonts` (SIL OFL; keep
   `OFL.txt` with them), with egui's fonts as fallbacks.
+- The formatted chatbox preview uses the named `CHATBOX_FONT` family with
+  embedded Noto Sans 2.000, matching the installed VRChat client's font.
+  Keep `NotoSans-OFL.txt` with `NotoSans-Regular.ttf`. Other UI text uses Plex.
+- `preview.rs` emulates the default ChatBubble prefab: centered white 18-point
+  Noto Sans, a dark rounded background and a downward arrow. Extra horizontal
+  padding makes the maximum width 312 points, with 16-point side margins and
+  10-point vertical margins; the text still wraps at 280 points. It scales to
+  narrow panels without reflowing text.
+  `poibox_osc::fit` shares the outgoing text limits; layout clips at nine wrapped
+  rows without an ellipsis. egui approximates TMP wrapping and corner rendering;
+  user opacity/size settings, perspective and fade timing aren't simulated.
 - Icons are Lucide SVGs via `egui-lucide`; they need
   `egui_extras::install_image_loaders` (done in `main`).
 - `ui()` repaints every 100 ms while running (hand status), else every 1 s.

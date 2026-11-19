@@ -6,8 +6,9 @@ use tokio::sync::watch;
 use vrchat_osc::VRChatOsc;
 use vrchat_osc::rosc::{OscMessage, OscPacket, OscType};
 
-/// VRChat shows at most 144 characters in the chatbox.
+/// VRChat's chatbox text budget, counted in UTF-16 code units.
 pub const MAX_CHARS: usize = 144;
+pub const MAX_LINES: usize = 9;
 
 /// VRChat publishes no number for its chatbox spam limiter; 1.5 s between
 /// messages is what common chatbox tools use without triggering it.
@@ -93,10 +94,22 @@ async fn run(mut rx: watch::Receiver<String>) {
 	osc.shutdown().await;
 }
 
-/// Keeps the most recent [`MAX_CHARS`] characters, so live speech stays visible.
-fn fit(text: &str) -> String {
-	let count = text.chars().count();
-	text.chars().skip(count.saturating_sub(MAX_CHARS)).collect()
+/// Keeps the newest text within the character and explicit-line limits.
+/// Shared with the preview so it displays the same text as the OSC sender.
+pub fn fit(text: &str) -> String {
+	let text = text.replace("\r\n", "\n").replace('\r', "\n");
+	let (mut start, mut units, mut lines) = (text.len(), 0, 1);
+	for (index, c) in text.char_indices().rev() {
+		units += c.len_utf16();
+		if c == '\n' {
+			lines += 1;
+		}
+		if units > MAX_CHARS || lines > MAX_LINES {
+			break;
+		}
+		start = index;
+	}
+	text[start..].to_owned()
 }
 
 #[test]
@@ -106,4 +119,12 @@ fn fit_keeps_tail() {
 	let out = fit(&long);
 	assert_eq!(out.chars().count(), MAX_CHARS);
 	assert!(out.ends_with("end"));
+	assert_eq!(fit(&"👋".repeat(80)), "👋".repeat(72));
+	assert_eq!(fit(&("👋".repeat(72) + "z")), "👋".repeat(71) + "z");
+	assert_eq!(fit("one\r\ntwo\rthree"), "one\ntwo\nthree");
+	let lines = (0..12)
+		.map(|i| i.to_string())
+		.collect::<Vec<_>>()
+		.join("\n");
+	assert_eq!(fit(&lines), "3\n4\n5\n6\n7\n8\n9\n10\n11");
 }

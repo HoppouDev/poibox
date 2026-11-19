@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 mod config;
+mod preview;
 mod theme;
 
 use eframe::egui::{self, Color32, RichText};
@@ -249,10 +250,7 @@ impl App {
 					};
 					ui.label(RichText::new(hint).italics().weak());
 				} else {
-					ui.label(RichText::new(self.config.font.apply(&heard)).size(18.0));
-					if self.config.font != Font::Default {
-						ui.label(RichText::new(heard.as_str()).small().weak());
-					}
+					preview::show(ui, &self.config.font.apply(&heard));
 				}
 			});
 		if !self.error.is_empty() {

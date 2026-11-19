@@ -74,6 +74,9 @@ from the `poibox` folder.
    alternatives, preserving capitalization and leaving other letters unchanged.
    You can change it while listening; it affects the text preview and
    chatbox. Speech stays unchanged.
+   The preview models VRChat's default bubble with word wrapping and a nine-line
+   display limit. It shares the outgoing text's 144-character budget and shows
+   the newest text that fits; emoji can count as two characters.
 4. **Push to talk** listens only while your chosen hand is next to your head
    in SteamVR. Turn it off to always listen.
 
