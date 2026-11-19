@@ -4197,6 +4197,7 @@ dependencies = [
 name = "poibox"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "dirs",
  "eframe",
  "egui-lucide",
@@ -4208,6 +4209,7 @@ dependencies = [
  "poibox_tts",
  "poibox_vr",
  "serde",
+ "sherpa-onnx",
  "tokei",
  "toml 1.2.1+spec-1.1.0",
  "tracing",

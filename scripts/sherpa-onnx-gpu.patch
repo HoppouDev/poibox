@@ -1,0 +1,103 @@
+--- a/sherpa-onnx/csrc/provider.h
++++ b/sherpa-onnx/csrc/provider.h
+@@ -25,0 +26 @@
++  kWebGPU = 9,   // WebGpuExecutionProvider
+--- a/sherpa-onnx/csrc/provider.cc
++++ b/sherpa-onnx/csrc/provider.cc
+@@ -33,0 +34,2 @@
++  } else if (s == "webgpu") {
++    return Provider::kWebGPU;
+--- a/sherpa-onnx/csrc/session.cc
++++ b/sherpa-onnx/csrc/session.cc
+@@ -17,0 +18 @@
++#include "sherpa-onnx/csrc/poibox-webgpu.h"
+@@ -308,0 +310,10 @@
++    case Provider::kWebGPU: {
++      auto& gpu = GetWebGpuContext();
++      Ort::KeyValuePairs options;
++      options.Add("powerPreference", "high-performance");
++      // Kokoro's stride-6 vocoder ConvTranspose corrupts audio on AMD WebGPU.
++      options.Add("forceCpuNodeNames",
++                  "/decoder/generator/ups.1/ConvTranspose");
++      sess_opts.AppendExecutionProvider_V2(gpu.env, gpu.devices, options);
++      break;
++    }
+--- a/sherpa-onnx/c-api/c-api.cc
++++ b/sherpa-onnx/c-api/c-api.cc
+@@ -15,0 +16 @@
++#include "sherpa-onnx/csrc/poibox-webgpu.h"
+@@ -53,0 +55,11 @@
++
++extern "C" SHERPA_ONNX_API const char* PoiboxInitWebGpu() {
++  static thread_local std::string error;
++  try {
++    sherpa_onnx::GetWebGpuContext();
++    return nullptr;
++  } catch (const std::exception& e) {
++    error = e.what();
++    return error.c_str();
++  }
++}
+--- a/sherpa-onnx/c-api/sherpa-onnx-symbols-c.lds
++++ b/sherpa-onnx/c-api/sherpa-onnx-symbols-c.lds
+@@ -2,0 +3 @@
++    PoiboxInitWebGpu;
+--- /dev/null
++++ b/sherpa-onnx/csrc/poibox-webgpu.h
+@@ -0,0 +1,56 @@
++// Optional WebGPU inference through ONNX Runtime's public plugin API.
++#pragma once
++#include <cstring>
++#include <filesystem>
++#include <stdexcept>
++#include <vector>
++#include "onnxruntime_cxx_api.h"
++#ifdef _WIN32
++#include <windows.h>
++#else
++#include <dlfcn.h>
++#endif
++
++namespace sherpa_onnx {
++inline std::filesystem::path WebGpuLibraryPath() {
++#ifdef _WIN32
++  HMODULE module = nullptr;
++  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
++                          GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                          reinterpret_cast<LPCWSTR>(&OrtGetApiBase), &module))
++    throw std::runtime_error("Cannot locate ONNX Runtime");
++  std::wstring path(32768, L'\0');
++  const auto size = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
++  if (!size || size == path.size()) throw std::runtime_error("Cannot locate ONNX Runtime");
++  path.resize(size);
++  return std::filesystem::path(path).parent_path() / L"onnxruntime_providers_webgpu.dll";
++#else
++  Dl_info info{};
++  if (!dladdr(reinterpret_cast<void*>(&OrtGetApiBase), &info) || !info.dli_fname)
++    throw std::runtime_error("Cannot locate ONNX Runtime");
++  return std::filesystem::path(info.dli_fname).parent_path() / "libonnxruntime_providers_webgpu.so";
++#endif
++}
++
++struct WebGpuContext {
++  Ort::Env env{ORT_LOGGING_LEVEL_ERROR, "poibox"};
++  std::vector<Ort::ConstEpDevice> devices;
++  WebGpuContext() {
++    env.RegisterExecutionProviderLibrary("poibox-webgpu", WebGpuLibraryPath().native());
++    for (const auto& device : env.GetEpDevices()) {
++      if (std::strcmp(device.EpName(), "WebGpuExecutionProvider") == 0 &&
++          device.Device().Type() == OrtHardwareDeviceType_GPU) {
++        devices.push_back(device);
++        break;
++      }
++    }
++    if (devices.empty()) throw std::runtime_error("No compatible WebGPU adapter found");
++  }
++};
++
++inline WebGpuContext& GetWebGpuContext() {
++  // Process lifetime: inference workers can outlive the UI during shutdown.
++  static auto* context = new WebGpuContext;
++  return *context;
++}
++}  // namespace sherpa_onnx

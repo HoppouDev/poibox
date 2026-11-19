@@ -6,7 +6,11 @@ rust-version.workspace = true
 license-file.workspace = true
 description = "poibox, speech to VRChat chatbox in a fancy font"
 
+[features]
+gpu = ["sherpa-onnx/shared"]
+
 [dependencies]
+anyhow.workspace = true
 dirs.workspace = true
 eframe.workspace = true
 egui-lucide.workspace = true
@@ -18,6 +22,7 @@ poibox_stt.workspace = true
 poibox_tts.workspace = true
 poibox_vr.workspace = true
 serde.workspace = true
+sherpa-onnx.workspace = true
 tokei.workspace = true
 toml.workspace = true
 tracing.workspace = true
