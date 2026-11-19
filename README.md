@@ -69,7 +69,9 @@ from the `poibox` folder.
    use a PipeWire virtual sink and select its monitor as VRChat's microphone;
    a graph tool such as qpwgraph can route the audio. VRChat running through
    Proton can receive chatbox OSC on the same machine.
-   **Chatbox font** switches between Magic and **Default (no formatting)**.
+   **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
+   Look-alike replaces 35 upper/lowercase letters with matching Unicode
+   alternatives, preserving capitalization and leaving other letters unchanged.
    You can change it while listening; it affects the text preview and
    chatbox. Speech stays unchanged.
 4. **Push to talk** listens only while your chosen hand is next to your head

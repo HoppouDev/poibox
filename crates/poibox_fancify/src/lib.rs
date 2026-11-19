@@ -12,15 +12,17 @@ pub enum Font {
 		alias = "monospace"
 	)]
 	Magic,
+	Lookalike,
 }
 
 impl Font {
-	pub const ALL: [Self; 2] = [Self::Default, Self::Magic];
+	pub const ALL: [Self; 3] = [Self::Default, Self::Magic, Self::Lookalike];
 
 	pub fn name(self) -> &'static str {
 		match self {
 			Self::Default => "Default (no formatting)",
 			Self::Magic => "Magic",
+			Self::Lookalike => "Look-alike",
 		}
 	}
 
@@ -28,9 +30,23 @@ impl Font {
 		match self {
 			Self::Default => input.to_owned(),
 			Self::Magic => magic(input),
+			Self::Lookalike => input
+				.chars()
+				.map(|c| {
+					let index = match c {
+						'A'..='Z' => c as usize - 'A' as usize,
+						'a'..='z' => 26 + c as usize - 'a' as usize,
+						_ => return c,
+					};
+					LOOKALIKE.chars().nth(index).unwrap()
+				})
+				.collect(),
 		}
 	}
 }
+
+// Matches NotoSans-Regular outlines and advances in VRChat's bundled font.
+const LOOKALIKE: &str = concat!("АВСDЕFGНІЈΚLМΝОРԚRЅТUVԜХҮΖ", "аbсԁеfɡһℹϳklmnорԛrѕtuvԝхуᴢ",);
 
 // "magic" font table from fancify-text 1.0.0 (fontData.py); same glyphs for upper and lower case.
 const MAGIC: &str = "αႦƈԃҽϝɠԋιʝƙʅɱɳσρϙɾʂƚυʋɯxყȥ";
@@ -60,11 +76,34 @@ fn converts() {
 
 #[test]
 fn applies_each_font_and_preserves_unsupported_characters() {
-	for (font, expected) in [(Font::Default, "Hi a! 12"), (Font::Magic, "ԋι α! 12")] {
+	for (font, expected) in [
+		(Font::Default, "Hi a! 12"),
+		(Font::Magic, "ԋι α! 12"),
+		(Font::Lookalike, "Нℹ а! 12"),
+	] {
 		assert_eq!(font.apply("Hi a! 12"), expected, "{font:?}");
 		assert!(font.apply("café 👋\n").ends_with("é 👋\n"), "{font:?}");
 		assert_eq!(font.apply("!?.,:; — 👋\n"), "!?.,:; — 👋\n", "{font:?}");
 		assert_eq!(font.apply(""), "");
 	}
 	assert_eq!(Font::Default.apply("Hi 𝐚! café 👋"), "Hi 𝐚! café 👋");
+}
+
+#[test]
+fn lookalike_replaces_35_letters_without_changing_case_or_length() {
+	let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+	let output = Font::Lookalike.apply(alphabet);
+	assert_eq!(
+		output,
+		"АВСDЕFGНІЈΚLМΝОРԚRЅТUVԜХҮΖаbсԁеfɡһℹϳklmnорԛrѕtuvԝхуᴢ"
+	);
+	assert_eq!(output.chars().count(), alphabet.len());
+	let mut replaced = 0;
+	for (original, mapped) in alphabet.chars().zip(output.chars()) {
+		assert_eq!(original.is_uppercase(), mapped.is_uppercase());
+		assert_eq!(original.is_lowercase(), mapped.is_lowercase());
+		replaced += usize::from(original != mapped);
+	}
+	assert_eq!(replaced, 35);
+	assert_eq!(Font::Lookalike.apply(&output), output);
 }
