@@ -229,30 +229,26 @@ impl App {
 	}
 
 	fn transcript(&self, ui: &mut egui::Ui, locked: bool) {
-		egui::Frame::new()
-			.fill(ui.visuals().extreme_bg_color)
-			.corner_radius(10)
-			.inner_margin(12)
-			.show(ui, |ui| {
-				ui.set_width(ui.available_width());
-				ui.set_min_height(64.0);
-				if self.listener.is_some() {
-					let (icon, color, text) = self.mic_state();
-					status(ui, icon, color, RichText::new(text).small());
-					ui.add_space(2.0);
-				}
-				let heard = self.heard.lock().unwrap();
-				if heard.is_empty() {
-					let hint = match (self.starting.is_some(), self.listener.is_some()) {
-						(true, _) => "Getting ready…",
-						(false, true) => "Say something.",
-						(false, false) => "Press Start, then talk.",
-					};
-					ui.label(RichText::new(hint).italics().weak());
-				} else {
-					preview::show(ui, &self.config.font.apply(&heard));
-				}
-			});
+		egui::Frame::new().inner_margin(12).show(ui, |ui| {
+			ui.set_width(ui.available_width());
+			ui.set_min_height(64.0);
+			if self.listener.is_some() {
+				let (icon, color, text) = self.mic_state();
+				status(ui, icon, color, RichText::new(text).small());
+				ui.add_space(2.0);
+			}
+			let heard = self.heard.lock().unwrap();
+			if heard.is_empty() {
+				let hint = match (self.starting.is_some(), self.listener.is_some()) {
+					(true, _) => "Getting ready…",
+					(false, true) => "Say something.",
+					(false, false) => "Press Start Listening, then Talk.",
+				};
+				preview::show(ui, &self.config.font.apply(hint));
+			} else {
+				preview::show(ui, &self.config.font.apply(&heard));
+			}
+		});
 		if !self.error.is_empty() {
 			ui.add_space(6.0);
 			egui::Frame::new()
