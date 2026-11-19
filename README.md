@@ -1,7 +1,7 @@
 # poibox
 
-Talk, and your words show up in the VRChat chatbox, plain or in a fancy
-Unicode font. It can also read them aloud.
+Convert speech into VRChat chatbox messages using plain text or Unicode fonts,
+with optional speech synthesis and local audio monitoring.
 
 ## Install (Windows)
 
@@ -48,7 +48,7 @@ nice -n 10 cargo run --release
 ```
 
 Run poibox as your desktop user in the same session as PipeWire. It uses
-native PipeWire for both microphone capture and speech playback, with ALSA
+native PipeWire for audio recording and playback, with ALSA
 as a fallback when PipeWire is unavailable. Both Wayland and X11 are supported.
 eSpeak NG comes from your system packages. Downloads are saved under
 `$XDG_DATA_HOME/poibox` (normally `~/.local/share/poibox`), and settings under
@@ -57,21 +57,37 @@ eSpeak NG comes from your system packages. Downloads are saved under
 ## First start
 
 On first start, poibox asks to download its speech and voice models (about
-630 MB). Click **Download all**. Next time, just run `cargo run --release`
+630 MB). Select **Download components**. Subsequently, run `cargo run --release`
 from the `poibox` folder.
 
 ## Use
 
 1. In VRChat, turn on OSC (Action Menu → Options → OSC).
-2. Pick your microphone, then press **Start listening** and talk.
-3. Under **Output**, choose the chatbox, speaking aloud, or both. To have
-   VRChat hear the voice, pick a virtual audio cable as the speaker. On Linux,
-   use a PipeWire virtual sink and select its monitor as VRChat's microphone;
-   a graph tool such as qpwgraph can route the audio. VRChat running through
-   Proton can receive chatbox OSC on the same machine.
-   **Wait for a finished sentence** is on by default: the chatbox and preview
-   update after a pause, so others don't see unfinished text that may change
-   meaning. Turn it off for live updates. Pauses determine sentence boundaries;
+2. Select a recording device, then select **Start listening** to begin.
+   The indicator above the preview shows **Listening** when speech is detected,
+   **Processing** with the current loading, transcription or voice synthesis
+   stage, and **Waiting** with the reason when idle or recording is inactive.
+3. Under **Output**, enable chatbox output, speech synthesis, or both.
+   For voice, select **Enable speech synthesis**, then
+   **Route synthesized speech to VRChat**.
+   On Linux, start listening and select **poibox Recording Device** as the
+   VRChat audio input. poibox creates and connects the virtual recording device;
+   it remains available between listening runs until you disable direct output
+   or close poibox. This needs `pipewire-pulse` and `pactl` (`libpulse` on Arch,
+   `pulseaudio-utils` on Debian/Ubuntu).
+   On Windows, install [VB-CABLE](https://vb-audio.com/Cable/) and select
+   **CABLE Output** as the VRChat recording device. poibox routes synthesized
+   speech through CABLE Input.
+   Keep your physical recording device selected as poibox's input. Leave direct
+   output disabled to select a playback device or another virtual audio cable.
+   To monitor speech while sending it to VRChat, select **Enable local audio
+   monitoring** and choose a **Playback device**. Stop listening before changing
+   these output settings.
+   VRChat running through Proton can receive chatbox OSC on the same machine.
+   **Wait for sentence completion** is enabled by default. The chatbox and
+   preview update after a pause, so others do not see unfinished text that
+   may change meaning. Disable this setting for interim updates.
+   Pauses determine sentence boundaries;
    continuous speech can be split after 15 seconds.
    **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
    Look-alike replaces 35 upper/lowercase letters with matching Unicode
@@ -81,7 +97,31 @@ from the `poibox` folder.
    The preview models VRChat's default bubble with word wrapping and a nine-line
    display limit. It shares the outgoing text's 144-character budget and shows
    the newest text that fits; emoji can count as two characters.
-4. **Push to talk** listens only while your chosen hand is next to your head
-   in SteamVR. Turn it off to always listen.
+4. Under **Recording activation**, enable **Activate recording when a controller
+   is near the headset** to use controller proximity in SteamVR. Disable this
+   setting for continuous recording.
 
 Settings are remembered between runs.
+
+## Optional GPU acceleration
+
+**GPU acceleration (all models)** under Output is off by default. It uses
+WebGPU: Vulkan on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
+Stop listening to change it. The downloads window installs separate FP16
+Parakeet and full-precision Kokoro models for GPU mode (about 1.5 GB);
+switching back reuses your CPU models. Unsupported operations may still run
+on the CPU. One Kokoro upsampling operation also runs on the CPU to avoid
+distorted speech on AMD GPUs. Pronunciation and audio processing stay on the CPU.
+
+Install Python 3.12 or newer alongside the normal build tools. From the poibox
+folder, run `python scripts/build-gpu.py` (use a Visual Studio developer
+terminal on Windows). The helper downloads a pinned WebGPU plugin and builds
+at below-normal priority with two jobs. Python is only needed for building.
+Linux needs a working Vulkan driver and loader; Windows needs a DirectX 12
+driver. See the [WebGPU runtime documentation](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html).
+
+Launch the executable at the location printed by the helper. Keep its shared
+libraries or DLLs and accompanying licenses beside it. Enable **GPU acceleration
+(all models)**, then install any missing models through Downloads.
+A normal `cargo run --release` builds the CPU version again. The GPU checkbox
+is disabled in CPU-only builds, and older settings continue to use the CPU.

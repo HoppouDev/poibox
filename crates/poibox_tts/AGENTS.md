@@ -2,9 +2,25 @@
 
 Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
 
-- `Speaker::start(model_dir, espeak_dir, device)` loads `kokoro-int8-multi-lang-v1_0`
-  and opens the output stream; `say()` queues text for a worker thread.
-  Dropping the `Speaker` ends both.
+- `Playback::start(model_dir, espeak_dir, device, monitor, provider, on_stage)`
+  loads Kokoro (INT8 on CPU, full precision on GPU) and opens the output streams;
+  `say()` queues text for a worker thread.
+  Dropping the `Playback` ends both.
+- `monitor` optionally opens a second output. One model generates each sentence
+  once; independent resamplers and queues feed both devices at their own rates.
+  Identical primary/monitor names open only one stream. The ignored
+  `monitors_voice_while_sending_to_vrchat` test checks both destinations using
+  a private virtual recording device and a private 44.1 kHz stereo monitor sink.
+- `on_stage(Some(stage))` reports model loading, playback device initialization,
+  and synthesis. `None` means no model work is running; queued audio may still play.
+- Kokoro uses the selected inference provider; eSpeak and audio resampling
+  remain on CPU. `POIBOX_TEST_PROVIDER` selects the provider for the ignored
+  model test (default `cpu`), including an upstream profiling config path.
+- The native WebGPU patch forces Kokoro's `/decoder/generator/ups.1/ConvTranspose`
+  onto CPU: its stride-6 GPU kernel produces severely clipped noise on AMD.
+  `gpu_speech_matches_cpu_levels` compares unclipped GPU and CPU output from
+  the same floating-point model; checking only audio length missed this bug.
+  It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
 - Voice `VOICE = 2` is `af_bella`. Pitch: generate at `1 / PITCH` speed, then
   resample as if the rate were `PITCH` times higher, so pace stays normal and
   pitch rises (1.25 is about 4 semitones).
@@ -14,9 +30,20 @@ Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
   rest, passed as `phoneme_codepoints`.
 - `espeak.rs` loads `libespeak-ng.dll` from the given folder on Windows, or
   the system `libespeak-ng.so.1` and default data location on Linux, using
-  `libloading`. It is loaded once per process; `Speaker::start` fails if it is
+  `libloading`. It is loaded once per process; `Playback::start` fails if it is
   missing. Initialization returns an error instead of exiting if data is absent.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
+- `VrchatOutput::new()` creates a dedicated Linux null sink and remapped
+  `poibox Recording Device` with `pactl`.
+  Its `output_name()` selects the CPAL sink.
+  Module IDs are owned and unloaded in reverse order on drop, including on
+  partial setup failure. The app keeps the guard between listening runs.
+  System defaults and other applications' routing are not changed. Windows
+  selects the installed `CABLE Input (VB-Audio Virtual Cable)` and reports a
+  setup error if absent; no driver is installed by poibox.
+  `creates_and_removes_virtual_recording_device` is an ignored PipeWire test.
+  It routes a quiet tone into its private recording device, verifies receipt,
+  checks unchanged defaults, and removes the modules.
 - Device lists put the system default first. `plays_silence_through_pipewire_default`
   is an ignored live-audio test that needs no models.
 - The IPA-to-Kokoro mapping in `to_kokoro` is adapted from kokoroxide

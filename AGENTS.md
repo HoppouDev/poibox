@@ -1,15 +1,16 @@
 # poibox: notes for agents
 
-Rust 2024 workspace for a Windows/Linux egui app: microphone speech to the VRChat
-chatbox (selectable Unicode fonts) and/or spoken aloud. `README.md` is for users
-only; keep developer notes here and in each crate's `AGENTS.md`.
+Rust 2024 workspace for a Windows/Linux egui app: speech recognition for the
+VRChat chatbox (selectable Unicode fonts) and optional speech synthesis.
+`README.md` is for users only; keep developer notes here and in each crate's
+`AGENTS.md`.
 
 ## Crates
 
 Each crate has its own notes:
 
 - [poibox](crates/poibox/AGENTS.md): the egui app, settings, wiring
-- [poibox_stt](crates/poibox_stt/AGENTS.md): mic capture, VAD, Parakeet
+- [poibox_stt](crates/poibox_stt/AGENTS.md): audio capture, VAD, Parakeet
 - [poibox_tts](crates/poibox_tts/AGENTS.md): Kokoro voice, eSpeak NG fallback
 - [poibox_osc](crates/poibox_osc/AGENTS.md): rate-limited chatbox sender
 - [poibox_vr](crates/poibox_vr/AGENTS.md): SteamVR hand-next-to-head
@@ -32,8 +33,7 @@ Each crate has its own notes:
 - Models and eSpeak NG are downloaded at runtime into the data folder
   (`%LOCALAPPDATA%\poibox` or `$XDG_DATA_HOME/poibox`, defaulting to
   `~/.local/share/poibox`) by `poibox_setup`. Tests that need them are
-  `#[ignore]`d: `cargo test --workspace -- --include-ignored`. The gitignored
-  `models/` only holds the zipformer test wav for `poibox_stt`.
+  `#[ignore]`d: `cargo test --workspace -- --include-ignored`.
 
 ## Conventions
 
@@ -41,3 +41,28 @@ Each crate has its own notes:
 - Conventional commits, checked by `cog verify`.
 - prek hooks: whitespace, TOML, rumdl, rustfmt, Clippy `-D warnings`. Clippy
   may rewrite `Cargo.lock`; stage it again before retrying a commit.
+
+## Optional GPU build
+
+- The default sherpa dependency has no explicit linking features; upstream
+  selects its CPU static libraries. App feature `gpu` selects shared linking
+  instead, so static/shared are never enabled together.
+- `scripts/build-gpu.py` downloads hash-pinned sherpa-onnx 2.0.1 source and
+  applies `scripts/sherpa-onnx-gpu.patch`. It adds the WebGPU provider and uses
+  ONNX Runtime's public plugin API, without private provider ABI dependencies.
+  The official WebGPU 0.5.0 binary and its licenses come from pinned wheel
+  artifacts; no Python package is installed or needed at app runtime.
+- The helper uses sherpa's pinned CPU ONNX Runtime build, disables system
+  runtime discovery, and bundles the WebGPU plugin beside its libraries.
+  Linux uses Vulkan; Windows uses Direct3D 12. CUDA and ROCm aren't needed.
+- WebGPU forces Kokoro's `/decoder/generator/ups.1/ConvTranspose` onto CPU;
+  its stride-6 GPU kernel produces severely clipped audio on AMD. Other
+  operations remain eligible for GPU. The ignored TTS comparison test checks
+  raw sample levels against the same model on CPU, before WAV clipping.
+- The helper lowers its own priority and uses two jobs by default. Sources
+  and artifacts stay in gitignored `target/gpu-native`. For later GPU Cargo
+  builds/tests, set `SHERPA_ONNX_LIB_DIR` to the absolute path of
+  `target/gpu-native/webgpu-install/lib` and enable `poibox/gpu`.
+- The app's Linux GPU build adds `$ORIGIN` to its runtime search path. The
+  helper copies rebuilt native libraries beside the executable even when Cargo
+  considers the dependency up to date. Keep libraries and licenses together.

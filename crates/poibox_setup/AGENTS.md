@@ -7,6 +7,10 @@ Downloads what poibox needs into the data folder
 - `Part`: Parakeet, Silero VAD, Kokoro and eSpeak NG, each with its URL,
   display size, install check and installer. `Paths` gives where each lives;
   the app passes those to `poibox_stt` and `poibox_tts`.
+- `Paths::gpu` defaults to false. GPU mode selects separate FP16 Parakeet and
+  full-precision Kokoro directories, URLs, hashes and displayed sizes; CPU
+  models remain installed. Silero and eSpeak are shared between both modes.
+  The FP16 archive has no GitHub digest; its SHA-256 was measured locally.
 - `Installer::install_missing` runs on a background thread, one part at a
   time; the UI polls `states()`.
 - Every download is checked against a pinned SHA-256 (`Part::sha256`) before
