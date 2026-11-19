@@ -1,4 +1,4 @@
-//! Microphone capture and speech-to-text: Silero VAD splits speech into
+//! Audio capture and speech recognition: Silero VAD splits speech into
 //! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
 
 use std::path::Path;
@@ -20,6 +20,14 @@ const RATE: i32 = 16_000;
 /// text; matches the chatbox rate limit, so faster would only waste CPU.
 const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
 
+/// Current recording device/recognition activity, independent of whether text is emitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+	Waiting,
+	Listening,
+	Processing(&'static str),
+}
+
 /// Names of the available input devices.
 pub fn input_devices() -> Vec<String> {
 	let host = cpal::default_host();
@@ -34,7 +42,7 @@ pub fn input_devices() -> Vec<String> {
 		.filter_map(|d| d.description().ok())
 		.map(|d| d.name().to_owned())
 		.collect();
-	// PipeWire lists a speaker monitor before the default microphone.
+	// PipeWire lists a playback monitor before the default recording device.
 	names.sort_by_key(|name| Some(name) != default.as_ref());
 	names
 }
@@ -47,7 +55,7 @@ pub struct Listener {
 }
 
 impl Listener {
-	/// The microphone stream's error, if it failed (e.g. the mic was unplugged).
+	/// The recording device stream's error, if it failed (e.g. the recording device was unplugged).
 	pub fn error(&self) -> Option<String> {
 		self.error.lock().unwrap().clone()
 	}
@@ -65,23 +73,35 @@ impl Drop for Listener {
 /// Parakeet TDT (encoder/decoder/joiner `.onnx` files and `tokens.txt`);
 /// `silero_vad.onnx` must sit next to that directory. Audio is replaced by
 /// silence while `open()` is false, which also ends the current sentence.
+/// `on_activity` reports loading stages, detected speech and transcription,
+/// including partials that the caller may choose not to display.
 ///
 /// Loading the models takes seconds, so call this off the UI thread.
 pub fn start(
 	device_name: &str,
 	model_dir: &Path,
+	provider: &str,
 	open: impl Fn() -> bool + Send + 'static,
 	mut on_text: impl FnMut(String, bool) + Send + 'static,
+	on_activity: impl Fn(Activity) + Send + 'static,
 ) -> anyhow::Result<Listener> {
-	let recognizer = recognizer(model_dir)?;
-	let vad = vad(&model_dir
-		.parent()
-		.unwrap_or(model_dir)
-		.join("silero_vad.onnx"))?;
+	on_activity(Activity::Processing("Loading speech recognition model"));
+	let recognizer = recognizer(model_dir, provider)?;
+	on_activity(Activity::Processing(
+		"Loading voice activity detection model",
+	));
+	let vad = vad(
+		&model_dir
+			.parent()
+			.unwrap_or(model_dir)
+			.join("silero_vad.onnx"),
+		provider,
+	)?;
+	on_activity(Activity::Processing("Initializing recording device"));
 	let device = cpal::default_host()
 		.input_devices()?
 		.find(|d| d.description().is_ok_and(|n| n.name() == device_name))
-		.with_context(|| format!("input device {device_name:?} not found"))?;
+		.with_context(|| format!("Recording device {device_name:?} was not found."))?;
 	let supported = device.default_input_config()?;
 	let config = supported.config();
 	let resampler = match config.sample_rate as i32 {
@@ -112,11 +132,17 @@ pub fn start(
 				None => c,
 			}
 		});
-		transcribe(&recognizer, &vad, chunks, |text, is_final| {
-			if still_running.load(Ordering::Relaxed) {
-				on_text(text, is_final);
-			}
-		});
+		transcribe(
+			&recognizer,
+			&vad,
+			chunks,
+			|text, is_final| {
+				if still_running.load(Ordering::Relaxed) {
+					on_text(text, is_final);
+				}
+			},
+			on_activity,
+		);
 	});
 
 	Ok(Listener {
@@ -132,13 +158,20 @@ fn transcribe(
 	vad: &VoiceActivityDetector,
 	chunks: impl IntoIterator<Item = Vec<f32>>,
 	mut on_text: impl FnMut(String, bool),
+	on_activity: impl Fn(Activity),
 ) {
 	let mut emit = |samples: &[f32], is_final: bool| {
+		on_activity(Activity::Processing(if is_final {
+			"Generating final transcription"
+		} else {
+			"Generating interim transcription"
+		}));
 		let text = decode(recognizer, samples);
 		if !text.is_empty() {
 			on_text(text, is_final);
 		}
 	};
+	on_activity(Activity::Waiting);
 	// Speech heard so far in the current utterance, for live text.
 	let mut speech = Vec::new();
 	let mut since_partial = 0;
@@ -164,9 +197,15 @@ fn transcribe(
 			speech.clear();
 		}
 		drain(&mut emit, &mut speech);
+		on_activity(if vad.detected() {
+			Activity::Listening
+		} else {
+			Activity::Waiting
+		});
 	}
 	vad.flush();
 	drain(&mut emit, &mut speech);
+	on_activity(Activity::Waiting);
 }
 
 fn decode(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
@@ -284,29 +323,31 @@ where
 		move |e| {
 			// A dropped or late buffer under load is a glitch, not a dead stream.
 			if e.kind() == cpal::ErrorKind::Xrun {
-				return tracing::debug!("microphone stream glitch: {e}");
+				return tracing::debug!("recording stream discontinuity: {e}");
 			}
-			tracing::error!("microphone stream error: {e}");
-			*error.lock().unwrap() = Some(format!("microphone stopped: {e}"));
+			tracing::error!("recording stream error: {e}");
+			*error.lock().unwrap() = Some(format!("Audio recording stopped: {e}"));
 		},
 		None,
 	)?)
 }
 
-fn recognizer(dir: &Path) -> anyhow::Result<OfflineRecognizer> {
+fn recognizer(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizer> {
 	let mut config = OfflineRecognizerConfig::default();
 	let model = &mut config.model_config;
-	model.transducer.encoder = Some(model_file(dir, "encoder")?);
-	model.transducer.decoder = Some(model_file(dir, "decoder")?);
-	model.transducer.joiner = Some(model_file(dir, "joiner")?);
+	let int8 = provider.split(':').next() == Some("cpu");
+	model.transducer.encoder = Some(model_file(dir, "encoder", int8)?);
+	model.transducer.decoder = Some(model_file(dir, "decoder", int8)?);
+	model.transducer.joiner = Some(model_file(dir, "joiner", int8)?);
 	model.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
 	model.model_type = Some("nemo_transducer".into());
 	model.num_threads = 2;
+	model.provider = Some(provider.into());
 	config.decoding_method = Some("greedy_search".into());
 	OfflineRecognizer::create(&config).context("failed to load speech model")
 }
 
-fn vad(path: &Path) -> anyhow::Result<VoiceActivityDetector> {
+fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 	anyhow::ensure!(path.is_file(), "VAD model {} not found", path.display());
 	let config = VadModelConfig {
 		silero_vad: SileroVadModelConfig {
@@ -320,13 +361,14 @@ fn vad(path: &Path) -> anyhow::Result<VoiceActivityDetector> {
 		},
 		sample_rate: RATE,
 		num_threads: 1,
+		provider: Some(provider.into()),
 		..Default::default()
 	};
 	VoiceActivityDetector::create(&config, 30.0).context("failed to load VAD model")
 }
 
-/// Finds `<prefix>*.onnx` in `dir`, preferring the smaller int8 variant.
-fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
+/// Finds `<prefix>*.onnx`, preferring INT8 for CPU and floating point for GPU.
+fn model_file(dir: &Path, prefix: &str, int8: bool) -> anyhow::Result<String> {
 	let mut files: Vec<_> = std::fs::read_dir(dir)
 		.with_context(|| format!("model directory {} not readable", dir.display()))?
 		.filter_map(|e| e.ok().map(|e| e.path()))
@@ -336,7 +378,7 @@ fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
 				.is_some_and(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
 		})
 		.collect();
-	files.sort_by_key(|p| !p.to_string_lossy().ends_with(".int8.onnx"));
+	files.sort_by_key(|p| p.to_string_lossy().ends_with(".int8.onnx") != int8);
 	files
 		.first()
 		.map(|p| p.to_string_lossy().into_owned())
@@ -345,7 +387,7 @@ fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
 
 #[test]
 #[cfg(target_os = "linux")]
-#[ignore = "needs a running PipeWire session and microphone"]
+#[ignore = "needs a running PipeWire session and recording device"]
 fn captures_from_pipewire_default() {
 	let host = cpal::default_host();
 	assert_eq!(host.id(), cpal::HostId::PipeWire);
@@ -365,30 +407,41 @@ fn captures_from_pipewire_default() {
 	assert!(error.lock().unwrap().is_none());
 }
 
-/// Needs the models in the data folder and the zipformer test wav in `models/`;
+/// Needs the models and bundled Parakeet test wav in the data folder;
 /// run with `cargo test -p poibox_stt -- --ignored`.
 #[test]
 #[ignore]
 fn transcribes_test_wav() {
-	// Models from poibox's data folder; the test wav from the repo's `models/`.
-	let paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
-	let recognizer = recognizer(&paths.speech()).unwrap();
-	let vad = vad(&paths.data.join("models/silero_vad.onnx")).unwrap();
-	let models = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models"));
-	let wav = models.join("sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/test_wavs/0.wav");
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
+	let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+	let wav = paths.speech().join("test_wavs/0.wav");
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
 	assert_eq!(wave.sample_rate(), RATE);
-	// 100 ms chunks plus trailing silence, as a microphone would deliver.
+	// 100 ms chunks plus trailing silence, as a recording device would deliver.
 	let chunk = RATE as usize / 10;
 	let mut chunks: Vec<_> = wave.samples().chunks(chunk).map(<[f32]>::to_vec).collect();
 	chunks.extend(std::iter::repeat_n(vec![0.0; chunk], 20));
 	let mut heard = Vec::new();
-	transcribe(&recognizer, &vad, chunks, |text, is_final| {
-		heard.push((text, is_final))
-	});
+	let activity = std::cell::RefCell::new(Vec::new());
+	transcribe(
+		&recognizer,
+		&vad,
+		chunks,
+		|text, is_final| heard.push((text, is_final)),
+		|next| activity.borrow_mut().push(next),
+	);
+	let activity = activity.into_inner();
+	assert_eq!(activity.first(), Some(&Activity::Waiting));
+	assert!(activity.contains(&Activity::Listening));
+	assert!(activity.contains(&Activity::Processing("Generating interim transcription")));
+	assert!(activity.contains(&Activity::Processing("Generating final transcription")));
+	assert_eq!(activity.last(), Some(&Activity::Waiting));
 	let (last, is_final) = heard.last().unwrap();
 	assert!(
-		*is_final && last.to_lowercase().contains("yellow lamps"),
+		*is_final && last.to_lowercase().contains("old portrait"),
 		"heard {heard:?}"
 	);
 	assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");

@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-	/// Microphone name; empty or missing picks the first available one.
+	/// Recording device name; empty or missing picks the first available one.
 	pub device: String,
 	/// Send recognised text to the VRChat chatbox.
 	pub chatbox: bool,
 	/// Wait for a finished utterance before updating the chatbox and preview.
 	pub wait_for_sentence: bool,
+	/// Use the GPU for speech recognition, voice detection and synthesis.
+	pub gpu_acceleration: bool,
 	/// Unicode font used for chatbox text and the transcript preview.
 	pub font: Font,
 	/// Only listen while the chosen hand is next to the head.
@@ -24,7 +26,11 @@ pub struct Config {
 	pub hand_distance_cm: f32,
 	/// Speak finished sentences aloud.
 	pub speak: bool,
-	/// Speaker name; empty or missing picks the first available one.
+	/// Route speech into a virtual recording device for VRChat.
+	pub voice_to_vrchat: bool,
+	/// Monitor VRChat speech through the selected playback device.
+	pub monitor_voice: bool,
+	/// Playback device name; empty or missing picks the first available one.
 	pub output_device: String,
 }
 
@@ -34,11 +40,14 @@ impl Default for Config {
 			device: String::new(),
 			chatbox: true,
 			wait_for_sentence: true,
+			gpu_acceleration: false,
 			font: Font::default(),
 			hand_to_talk: true,
 			left_hand: false,
 			hand_distance_cm: 20.0,
 			speak: false,
+			voice_to_vrchat: false,
+			monitor_voice: false,
 			output_device: String::new(),
 		}
 	}
@@ -84,24 +93,30 @@ fn path() -> Option<PathBuf> {
 fn round_trips_every_option_and_fills_missing_fields() {
 	// Every field differs from its default, so a field that isn't saved fails.
 	let config = Config {
-		device: "Mic".into(),
+		device: "Recording device".into(),
 		chatbox: false,
 		wait_for_sentence: false,
+		gpu_acceleration: true,
 		font: Font::Default,
 		hand_to_talk: false,
 		left_hand: true,
 		hand_distance_cm: 30.0,
 		speak: true,
-		output_device: "Speaker".into(),
+		voice_to_vrchat: true,
+		monitor_voice: true,
+		output_device: "Playback device".into(),
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
-	assert!(text.lines().count() == 9, "{text}");
+	assert!(text.lines().count() == 12, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);
+	assert!(!partial.gpu_acceleration);
+	assert!(!partial.voice_to_vrchat);
+	assert!(!partial.monitor_voice);
 	let old: Config = toml::from_str(&text.replace("wait_for_sentence = false\n", "")).unwrap();
 	assert!(
 		old == Config {

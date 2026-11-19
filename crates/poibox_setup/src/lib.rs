@@ -19,6 +19,8 @@ const ESPEAK: &str =
 	"https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi";
 const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
 const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
+const PARAKEET_GPU: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16";
+const KOKORO_GPU: &str = "kokoro-multi-lang-v1_0";
 
 /// Downloads live under `%LOCALAPPDATA%\poibox` or `~/.local/share/poibox`.
 pub fn data_dir() -> Option<PathBuf> {
@@ -29,20 +31,25 @@ pub fn data_dir() -> Option<PathBuf> {
 #[derive(Clone, Debug)]
 pub struct Paths {
 	pub data: PathBuf,
+	pub gpu: bool,
 }
 
 impl Paths {
 	pub fn new(data: PathBuf) -> Self {
-		Self { data }
+		Self { data, gpu: false }
 	}
 
 	/// Parakeet; `silero_vad.onnx` sits next to it, where `poibox_stt` looks.
 	pub fn speech(&self) -> PathBuf {
-		self.data.join("models").join(PARAKEET)
+		self.data
+			.join("models")
+			.join(if self.gpu { PARAKEET_GPU } else { PARAKEET })
 	}
 
 	pub fn voice(&self) -> PathBuf {
-		self.data.join("models").join(KOKORO)
+		self.data
+			.join("models")
+			.join(if self.gpu { KOKORO_GPU } else { KOKORO })
 	}
 
 	/// The Windows eSpeak folder; Linux uses the system library and data instead.
@@ -66,8 +73,8 @@ impl Part {
 	pub fn name(self) -> &'static str {
 		match self {
 			Part::Speech => "Speech recognition",
-			Part::Vad => "Voice detection",
-			Part::Voice => "Voice",
+			Part::Vad => "Voice activity detection",
+			Part::Voice => "Speech synthesis",
 			Part::Espeak => "Pronunciation",
 		}
 	}
@@ -75,18 +82,20 @@ impl Part {
 	pub fn description(self) -> &'static str {
 		match self {
 			Part::Speech => "NVIDIA Parakeet TDT 0.6B v2, English",
-			Part::Vad => "Silero VAD, finds where sentences start and end",
-			Part::Voice => "Kokoro, reads sentences aloud",
+			Part::Vad => "Silero VAD, detects speech boundaries",
+			Part::Voice => "Kokoro, generates synthesized speech",
 			Part::Espeak if cfg!(target_os = "linux") => {
-				"eSpeak NG, install the espeak-ng package with your package manager"
+				"eSpeak NG, provided by the espeak-ng system package"
 			}
-			Part::Espeak => "eSpeak NG, says words the voice doesn't know",
+			Part::Espeak => "eSpeak NG, generates pronunciations for unlisted words",
 		}
 	}
 
 	/// Download size in MB, for display before downloading.
-	pub fn size_mb(self) -> u32 {
+	pub fn size_mb(self, paths: &Paths) -> u32 {
 		match self {
+			Part::Speech if paths.gpu => 1121,
+			Part::Voice if paths.gpu => 350,
 			Part::Speech => 482,
 			Part::Vad => 1,
 			Part::Voice => 132,
@@ -115,8 +124,10 @@ impl Part {
 		}
 	}
 
-	fn url(self) -> String {
+	fn url(self, paths: &Paths) -> String {
 		match self {
+			Part::Speech if paths.gpu => format!("{ASR}/{PARAKEET_GPU}.tar.bz2"),
+			Part::Voice if paths.gpu => format!("{TTS}/{KOKORO_GPU}.tar.bz2"),
 			Part::Speech => format!("{ASR}/{PARAKEET}.tar.bz2"),
 			Part::Vad => format!("{ASR}/silero_vad.onnx"),
 			Part::Voice => format!("{TTS}/{KOKORO}.tar.bz2"),
@@ -125,9 +136,15 @@ impl Part {
 	}
 
 	/// SHA-256 of the download, checked before anything from it is used.
-	/// From GitHub's asset digests; eSpeak NG's MSI has none, so it was hashed here.
-	fn sha256(self) -> &'static str {
+	/// GitHub asset digests where available; eSpeak and FP16 Parakeet were hashed locally.
+	fn sha256(self, paths: &Paths) -> &'static str {
 		match self {
+			Part::Speech if paths.gpu => {
+				"37f67a1a6c942dae27d345ee395fbd19e25ee48996faf70fca25779026054cf0"
+			}
+			Part::Voice if paths.gpu => {
+				"60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"
+			}
 			Part::Speech => "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
 			Part::Vad => "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
 			Part::Voice => "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
@@ -144,8 +161,10 @@ impl Part {
 			bail!("Install the espeak-ng package with your package manager, then try again");
 		}
 		let models = paths.data.join("models");
-		let body = download(&self.url(), self.sha256(), progress)?;
+		let body = download(&self.url(paths), self.sha256(paths), progress)?;
 		match self {
+			Part::Speech if paths.gpu => unpack(body, &models, PARAKEET_GPU),
+			Part::Voice if paths.gpu => unpack(body, &models, KOKORO_GPU),
 			Part::Speech => unpack(body, &models, PARAKEET),
 			Part::Voice => unpack(body, &models, KOKORO),
 			Part::Vad => {
@@ -398,6 +417,38 @@ fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[test]
+fn gpu_model_downloads_are_separate_from_cpu_models() {
+	let mut paths = Paths::new(std::env::temp_dir().join(format!(
+		"poibox-model-selection-{}-{}",
+		std::process::id(),
+		std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+	)));
+	let cpu_speech = paths.speech();
+	let cpu_voice = paths.voice();
+	fs::create_dir_all(&cpu_speech).unwrap();
+	fs::create_dir_all(&cpu_voice).unwrap();
+	fs::write(cpu_speech.join("tokens.txt"), "").unwrap();
+	fs::write(cpu_voice.join("voices.bin"), "").unwrap();
+	assert!(Part::Speech.installed(&paths));
+	assert!(Part::Voice.installed(&paths));
+	let cpu_url = Part::Speech.url(&paths);
+	paths.gpu = true;
+	assert_ne!(paths.speech(), cpu_speech);
+	assert_ne!(paths.voice(), cpu_voice);
+	assert_ne!(Part::Speech.url(&paths), cpu_url);
+	assert!(!Part::Speech.installed(&paths));
+	assert!(!Part::Voice.installed(&paths));
+	assert_eq!(Part::Speech.sha256(&paths).len(), 64);
+	assert_eq!(Part::Voice.sha256(&paths).len(), 64);
+	let installer = Installer::new(&paths);
+	assert_eq!(installer.state(Part::Speech), State::Missing);
+	paths.gpu = false;
+	installer.refresh(&paths);
+	assert_eq!(installer.state(Part::Speech), State::Installed);
+	fs::remove_dir_all(paths.data).unwrap();
+}
+
+#[test]
 #[cfg(windows)]
 #[ignore = "downloads about 13 MB"]
 fn installs_espeak() {
@@ -416,7 +467,7 @@ fn installs_espeak() {
 fn system_espeak_is_not_downloaded() {
 	let paths = Paths::new(std::env::temp_dir().join("poibox-no-download"));
 	let installed = Part::Espeak.installed(&paths);
-	assert_eq!(Part::Espeak.size_mb(), 0);
+	assert_eq!(Part::Espeak.size_mb(&paths), 0);
 	let result = Part::Espeak.install(&paths, &|_| panic!("must not download eSpeak on Linux"));
 	assert_eq!(result.is_ok(), installed);
 	if let Err(error) = result {

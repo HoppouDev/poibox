@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 mod config;
+mod inference;
 mod preview;
 mod theme;
 
@@ -13,6 +14,7 @@ use eframe::egui::{self, Color32, RichText};
 use egui_lucide::Lucide;
 use poibox_fancify::Font;
 use poibox_setup::{Installer, Part, Paths, State};
+use poibox_stt::Activity;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::prelude::*;
@@ -31,6 +33,9 @@ struct App {
 	/// A listener being started on a worker thread, since loading the models takes seconds.
 	starting: Option<mpsc::Receiver<Result<poibox_stt::Listener, String>>>,
 	heard: Arc<Mutex<String>>,
+	activity: Arc<Mutex<Activity>>,
+	voice_stage: Arc<Mutex<Option<&'static str>>>,
+	vrchat_output: Arc<Mutex<Option<poibox_tts::VrchatOutput>>>,
 	error: String,
 	hand: Arc<poibox_vr::HandNearHead>,
 	/// Live copies of settings the listener thread reads while running.
@@ -49,7 +54,9 @@ impl Default for App {
 		let saved = Config::load();
 		let config = saved.clone();
 		// shortcut: without a local data folder (never on Windows), use the working directory.
-		let paths = Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
+		let mut paths =
+			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
+		paths.gpu = config.gpu_acceleration;
 		let installer = Installer::new(&paths);
 		let mut app = Self {
 			devices: poibox_stt::input_devices(),
@@ -65,6 +72,9 @@ impl Default for App {
 			listener: None,
 			starting: None,
 			heard: Arc::default(),
+			activity: Arc::new(Mutex::new(Activity::Waiting)),
+			voice_stage: Arc::default(),
+			vrchat_output: Arc::default(),
 			error: String::new(),
 			paths,
 			installer,
@@ -96,7 +106,7 @@ impl App {
 		self.listener.is_some() || self.starting.is_some()
 	}
 
-	/// Picks up a finished start or a dead microphone.
+	/// Collects initialization results and recording device errors.
 	fn poll(&mut self) {
 		if let Some(rx) = &self.starting {
 			match rx.try_recv() {
@@ -106,7 +116,7 @@ impl App {
 					match result {
 						Ok(Ok(l)) => self.listener = Some(l),
 						Ok(Err(e)) => self.error = e,
-						Err(_) => self.error = "listener failed to start".into(),
+						Err(_) => self.error = "Unable to initialize speech recognition.".into(),
 					}
 				}
 			}
@@ -124,6 +134,19 @@ impl App {
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
 		let (speak, output) = (self.config.speak, self.output().to_owned());
+		let direct_voice = self.config.voice_to_vrchat && speak;
+		let monitor = (direct_voice && self.config.monitor_voice).then(|| output.clone());
+		let vrchat_output = self.vrchat_output.clone();
+		let gpu_acceleration = self.config.gpu_acceleration;
+		// Each run owns its status so cancelled workers cannot update a later run.
+		self.activity = Arc::new(Mutex::new(Activity::Processing(if gpu_acceleration {
+			"Initializing GPU"
+		} else {
+			"Preparing audio"
+		})));
+		self.voice_stage = Arc::default();
+		let activity = self.activity.clone();
+		let voice_stage = self.voice_stage.clone();
 		let (tts_dir, espeak_dir) = (self.paths.voice(), self.paths.espeak());
 		let (tx, rx) = mpsc::channel();
 		self.starting = Some(rx);
@@ -131,30 +154,68 @@ impl App {
 		self.heard.lock().unwrap().clear();
 		std::thread::spawn(move || {
 			let repaint = ctx.clone();
-			let started = speak
-				.then(|| poibox_tts::Speaker::start(&tts_dir, &espeak_dir, &output))
-				.transpose()
-				.and_then(|speaker| {
-					poibox_stt::start(
-						&device,
-						&model_dir,
-						move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
-						move |text, is_final| {
-							if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
-								return;
-							}
-							if send_chatbox.load(Ordering::Relaxed) {
-								let font = *font.lock().unwrap();
-								chatbox.set(&font.apply(&text));
-							}
-							if let Some(speaker) = speaker.as_ref().filter(|_| is_final) {
-								speaker.say(&text);
-							}
-							*heard.lock().unwrap() = text;
-							ctx.request_repaint();
-						},
-					)
-				});
+			let started = (|| {
+				let provider = inference::provider(gpu_acceleration)?;
+				let output = if direct_voice {
+					*activity.lock().unwrap() =
+						Activity::Processing("Initializing VRChat recording device");
+					ctx.request_repaint();
+					let mut route = vrchat_output.lock().unwrap();
+					if route.is_none() {
+						*route = Some(poibox_tts::VrchatOutput::new()?);
+					}
+					route.as_ref().unwrap().output_name().to_owned()
+				} else {
+					output
+				};
+				*activity.lock().unwrap() = Activity::Waiting;
+				tracing::info!(provider, "loading models");
+				let voice_ctx = ctx.clone();
+				let playback = speak
+					.then(|| {
+						poibox_tts::Playback::start(
+							&tts_dir,
+							&espeak_dir,
+							&output,
+							monitor.as_deref(),
+							provider,
+							move |stage| {
+								*voice_stage.lock().unwrap() = stage;
+								voice_ctx.request_repaint();
+							},
+						)
+					})
+					.transpose()?;
+				let activity_ctx = ctx.clone();
+				poibox_stt::start(
+					&device,
+					&model_dir,
+					provider,
+					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
+					move |text, is_final| {
+						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
+							return;
+						}
+						if send_chatbox.load(Ordering::Relaxed) {
+							let font = *font.lock().unwrap();
+							chatbox.set(&font.apply(&text));
+						}
+						if let Some(playback) = playback.as_ref().filter(|_| is_final) {
+							playback.say(&text);
+						}
+						*heard.lock().unwrap() = text;
+						ctx.request_repaint();
+					},
+					move |next| {
+						let mut current = activity.lock().unwrap();
+						if *current != next {
+							*current = next;
+							drop(current);
+							activity_ctx.request_repaint();
+						}
+					},
+				)
+			})();
 			// If the user cancelled meanwhile, the listener is dropped here.
 			let _ = tx.send(started.map_err(|e| format!("{e:#}")));
 			repaint.request_repaint();
@@ -179,7 +240,7 @@ impl App {
 				let (color, text) = if self.hand.connected() {
 					(GREEN, "SteamVR connected")
 				} else {
-					(OVERLAY0, "SteamVR not running")
+					(OVERLAY0, "SteamVR disconnected")
 				};
 				ui.label(RichText::new(text).small().color(color));
 				ui.add(Lucide::RectangleGoggles.size(16.0).color(color));
@@ -191,7 +252,7 @@ impl App {
 		if !self.running() && !self.ready() {
 			let button = egui::Button::image_and_text(
 				Lucide::Download.size(20.0).color(CRUST).image(),
-				RichText::new("Download what's needed")
+				RichText::new("Download required components")
 					.size(17.0)
 					.strong()
 					.color(CRUST),
@@ -207,7 +268,7 @@ impl App {
 		let (icon, label, fill) = match (self.starting.is_some(), self.listener.is_some()) {
 			(true, _) => (
 				Lucide::LoaderCircle,
-				"Loading speech models…  (click to cancel)",
+				"Initializing… (select to cancel)",
 				PEACH,
 			),
 			(false, true) => (Lucide::Square, "Stop listening", RED),
@@ -238,17 +299,15 @@ impl App {
 		egui::Frame::new().inner_margin(12).show(ui, |ui| {
 			ui.set_width(ui.available_width());
 			ui.set_min_height(64.0);
-			if self.listener.is_some() {
-				let (icon, color, text) = self.mic_state();
-				status(ui, icon, color, RichText::new(text).small());
-				ui.add_space(2.0);
-			}
+			let (icon, color, text) = self.activity_state();
+			status(ui, icon, color, RichText::new(text).small());
+			ui.add_space(2.0);
 			let heard = self.heard.lock().unwrap();
 			if heard.is_empty() {
 				let hint = match (self.starting.is_some(), self.listener.is_some()) {
-					(true, _) => "Getting ready…",
-					(false, true) => "Say something.",
-					(false, false) => "Press Start Listening, then Talk.",
+					(true, _) => "Initializing audio processing…",
+					(false, true) => "Ready for speech input.",
+					(false, false) => "Select Start listening to begin.",
 				};
 				preview::show(ui, &self.config.font.apply(hint));
 			} else {
@@ -270,32 +329,89 @@ impl App {
 		if locked {
 			ui.add_space(4.0);
 			ui.label(
-				RichText::new("Stop listening to change devices, models or speaking.")
-					.small()
-					.weak(),
+				RichText::new(
+					"Stop listening to modify audio devices, models or synthesis settings.",
+				)
+				.small()
+				.weak(),
 			);
 		}
 	}
 
-	/// Whether the mic is open right now, for status lines.
-	fn mic_state(&self) -> (Lucide, Color32, &'static str) {
+	fn activity_state(&self) -> (Lucide, Color32, String) {
+		if !self.running() {
+			return (
+				Lucide::Clock,
+				OVERLAY0,
+				"Waiting · Transcription inactive".into(),
+			);
+		}
+		let activity = *self.activity.lock().unwrap();
+		let voice = *self.voice_stage.lock().unwrap();
+		let stage = match (activity, voice) {
+			(Activity::Processing(stage), Some(voice)) => Some(format!("{stage} / {voice}")),
+			(Activity::Processing(stage), None) | (_, Some(stage)) => Some(stage.into()),
+			_ => None,
+		};
+		if let Some(stage) = stage {
+			return (Lucide::LoaderCircle, PEACH, format!("Processing · {stage}"));
+		}
+		if self.starting.is_some() {
+			return (
+				Lucide::LoaderCircle,
+				PEACH,
+				"Processing · Initializing audio".into(),
+			);
+		}
+		if self.config.hand_to_talk {
+			if !self.hand.connected() {
+				return (Lucide::Clock, PEACH, "Waiting · SteamVR connection".into());
+			}
+			if !self.hand.near() {
+				return (
+					Lucide::MicOff,
+					OVERLAY0,
+					"Waiting · Controller near headset".into(),
+				);
+			}
+		}
+		match activity {
+			Activity::Listening => (
+				Lucide::AudioLines,
+				GREEN,
+				"Listening · Speech detected".into(),
+			),
+			_ => (Lucide::Clock, OVERLAY0, "Waiting · For speech".into()),
+		}
+	}
+
+	/// Recording device status for the activation controls.
+	fn recording_state(&self) -> (Lucide, Color32, &'static str) {
 		if !self.config.hand_to_talk {
-			return (Lucide::Mic, GREEN, "Mic open");
+			return (Lucide::Mic, GREEN, "Recording device active");
 		}
 		match (self.hand.connected(), self.hand.near()) {
 			(false, _) => (
 				Lucide::TriangleAlert,
 				PEACH,
-				"Start SteamVR. The mic stays muted until then.",
+				"Recording device muted. Connect to SteamVR to enable recording.",
 			),
-			(true, true) => (Lucide::Mic, GREEN, "Hand next to head, mic open"),
-			(true, false) => (Lucide::MicOff, OVERLAY0, "Hand away, mic muted"),
+			(true, true) => (
+				Lucide::Mic,
+				GREEN,
+				"Recording device active · Controller near headset",
+			),
+			(true, false) => (
+				Lucide::MicOff,
+				OVERLAY0,
+				"Recording device muted · Controller outside activation range",
+			),
 		}
 	}
 
-	fn microphone_section(&mut self, ui: &mut egui::Ui, locked: bool) {
+	fn recording_section(&mut self, ui: &mut egui::Ui, locked: bool) {
 		let shown = self.device().to_owned();
-		section(ui, Lucide::Mic, "Microphone", |ui| {
+		section(ui, Lucide::Mic, "Recording device", |ui| {
 			ui.add_enabled_ui(!locked, |ui| {
 				// Refresh button first from the right, so the list takes exactly what's left.
 				let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -311,29 +427,35 @@ impl App {
 						self.devices = poibox_stt::input_devices();
 						self.outputs = poibox_tts::output_devices();
 					}
-					combo(ui, "mic", &self.devices, &mut self.config.device, &shown);
+					combo(
+						ui,
+						"recording device",
+						&self.devices,
+						&mut self.config.device,
+						&shown,
+					);
 				});
 			});
 		});
 	}
 
-	fn push_to_talk_section(&mut self, ui: &mut egui::Ui) {
-		section(ui, Lucide::Hand, "Push to talk", |ui| {
+	fn recording_activation_section(&mut self, ui: &mut egui::Ui) {
+		section(ui, Lucide::Hand, "Recording activation", |ui| {
 			ui.checkbox(
 				&mut self.config.hand_to_talk,
-				"Only listen while a hand is next to my head",
+				"Activate recording when a controller is near the headset",
 			);
 			if !self.config.hand_to_talk {
 				return;
 			}
-			form(ui, "push to talk", |ui| {
-				ui.label("Hand");
+			form(ui, "recording activation", |ui| {
+				ui.label("Controller");
 				ui.horizontal(|ui| {
 					ui.selectable_value(&mut self.config.left_hand, true, "Left");
 					ui.selectable_value(&mut self.config.left_hand, false, "Right");
 				});
 				ui.end_row();
-				ui.label("Distance");
+				ui.label("Activation distance");
 				// Value box first from the right, so the slider takes exactly what's left.
 				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 					let range = 5.0..=50.0;
@@ -348,7 +470,7 @@ impl App {
 				});
 				ui.end_row();
 			});
-			let (icon, color, text) = self.mic_state();
+			let (icon, color, text) = self.recording_state();
 			status(ui, icon, color, RichText::new(text));
 		});
 	}
@@ -359,10 +481,10 @@ impl App {
 			ui.checkbox(&mut self.config.chatbox, "Send text to the VRChat chatbox");
 			ui.checkbox(
 				&mut self.config.wait_for_sentence,
-				"Wait for a finished sentence",
+				"Wait for sentence completion",
 			)
 			.on_hover_text(
-				"Update the chatbox and preview after a pause ends your utterance. Turn off for live text that may be revised as you speak.",
+				"Update the chatbox and preview when a pause ends the current utterance. Disable to display interim transcription, which may change as speech continues.",
 			);
 			form(ui, "chatbox font", |ui| {
 				ui.label("Chatbox font");
@@ -378,19 +500,43 @@ impl App {
 				ui.end_row();
 			});
 			ui.add_enabled_ui(!locked, |ui| {
-				ui.checkbox(&mut self.config.speak, "Speak sentences aloud");
+				ui.add_enabled(
+					!self.installer.busy()
+						&& (inference::GPU_SUPPORTED || self.config.gpu_acceleration),
+					egui::Checkbox::new(
+						&mut self.config.gpu_acceleration,
+						"GPU acceleration (all models)",
+					),
+				)
+				.on_hover_text(if inference::GPU_SUPPORTED {
+					"Accelerate speech recognition, voice activity detection and speech synthesis. Stop listening before changing this setting."
+				} else {
+					"Requires a GPU-enabled build; see the README for WebGPU/Vulkan setup."
+				});
+				ui.checkbox(&mut self.config.speak, "Enable speech synthesis");
 				if self.config.speak {
-					form(ui, "output", |ui| {
-						ui.label("Speaker");
-						combo(
-							ui,
-							"speaker",
-							&self.outputs,
-							&mut self.config.output_device,
-							&shown,
-						);
-						ui.end_row();
-					});
+					ui.checkbox(&mut self.config.voice_to_vrchat, "Route synthesized speech to VRChat");
+					if self.config.voice_to_vrchat {
+						ui.label(RichText::new(if cfg!(target_os = "linux") {
+							"Start listening, then select poibox Recording Device as the VRChat audio input."
+						} else {
+							"Requires VB-CABLE. Select CABLE Output as the VRChat recording device."
+						}).small().weak());
+						ui.checkbox(&mut self.config.monitor_voice, "Enable local audio monitoring");
+					}
+					if !self.config.voice_to_vrchat || self.config.monitor_voice {
+						form(ui, "output", |ui| {
+							ui.label("Playback device");
+							combo(
+								ui,
+								"playback device",
+								&self.outputs,
+								&mut self.config.output_device,
+								&shown,
+							);
+							ui.end_row();
+						});
+					}
 				}
 			});
 			if !self.config.chatbox && !self.config.speak {
@@ -398,7 +544,8 @@ impl App {
 					ui,
 					Lucide::TriangleAlert,
 					PEACH,
-					RichText::new("Nothing will be sent: turn on the chatbox or speaking.").small(),
+					RichText::new("No output enabled. Enable chatbox output or speech synthesis.")
+						.small(),
 				);
 			}
 		});
@@ -423,7 +570,7 @@ impl App {
 		ctx.show_viewport_immediate(
 			egui::ViewportId::from_hash_of("downloads"),
 			egui::ViewportBuilder::default()
-				.with_title("poibox downloads")
+				.with_title("poibox · Downloads")
 				.with_inner_size([400.0, 520.0])
 				.with_min_inner_size([340.0, 420.0]),
 			|ui, _| {
@@ -450,7 +597,7 @@ impl App {
 			ui.heading(RichText::new("Downloads").strong());
 		});
 		ui.add_space(4.0);
-		ui.label("poibox needs these once. They're saved in:");
+		ui.label("Required components are stored in:");
 		ui.horizontal(|ui| {
 			let open = egui::Button::image(
 				Lucide::FolderOpen
@@ -458,7 +605,7 @@ impl App {
 					.color(ui.visuals().text_color())
 					.image(),
 			);
-			if ui.add(open).on_hover_text("Open folder").clicked() {
+			if ui.add(open).on_hover_text("Open data folder").clicked() {
 				let _ = std::fs::create_dir_all(&self.paths.data);
 				let opener = if cfg!(target_os = "linux") {
 					"xdg-open"
@@ -496,16 +643,16 @@ impl App {
 								State::Installed => {
 									(Lucide::CircleCheck, GREEN, "Installed".to_owned())
 								}
-								State::Queued => (Lucide::Download, OVERLAY0, "Waiting".to_owned()),
+								State::Queued => (Lucide::Download, OVERLAY0, "Queued".to_owned()),
 								State::Downloading(_) => {
 									(Lucide::LoaderCircle, MAUVE, "Downloading".to_owned())
 								}
 								State::Failed(_) => (Lucide::CircleAlert, RED, "Failed".to_owned()),
 								State::Missing => {
-									let label = if part.size_mb() == 0 {
+									let label = if part.size_mb(&self.paths) == 0 {
 										"System package".to_owned()
 									} else {
-										format!("{} MB", part.size_mb())
+										format!("{} MB", part.size_mb(&self.paths))
 									};
 									(Lucide::Download, OVERLAY0, label)
 								}
@@ -516,7 +663,7 @@ impl App {
 					});
 					let mut about = part.description().to_owned();
 					if !part.for_listening() {
-						about.push_str(". Only for speaking aloud.");
+						about.push_str(". Required for speech synthesis.");
 					}
 					ui.label(RichText::new(about).small().weak());
 					match &state {
@@ -541,13 +688,13 @@ impl App {
 			.filter(|(_, s)| *s != State::Installed)
 			.map(|(p, _)| *p)
 			.collect();
-		let size: u32 = missing.iter().map(|p| p.size_mb()).sum();
+		let size: u32 = missing.iter().map(|p| p.size_mb(&self.paths)).sum();
 		let busy = self.installer.busy();
 		let (icon, label) = match (busy, missing.is_empty(), size) {
 			(true, _, _) => (Lucide::LoaderCircle, "Downloading…".to_owned()),
-			(false, true, _) => (Lucide::CircleCheck, "All set, close".to_owned()),
-			(false, false, 0) => (Lucide::RefreshCw, "Check again".to_owned()),
-			(false, false, mb) => (Lucide::Download, format!("Download all ({mb} MB)")),
+			(false, true, _) => (Lucide::CircleCheck, "Close".to_owned()),
+			(false, false, 0) => (Lucide::RefreshCw, "Refresh status".to_owned()),
+			(false, false, mb) => (Lucide::Download, format!("Download components ({mb} MB)")),
 		};
 		let button = egui::Button::image_and_text(
 			icon.size(18.0).color(CRUST).image(),
@@ -568,7 +715,14 @@ impl App {
 	}
 
 	/// Pushes UI settings to the background threads that read them live.
-	fn sync(&self) {
+	fn sync(&mut self) {
+		if !self.config.speak || !self.config.voice_to_vrchat {
+			self.vrchat_output.lock().unwrap().take();
+		}
+		if self.paths.gpu != self.config.gpu_acceleration {
+			self.paths.gpu = self.config.gpu_acceleration;
+			self.installer = Installer::new(&self.paths);
+		}
 		let relaxed = Ordering::Relaxed;
 		self.hand_to_talk.store(self.config.hand_to_talk, relaxed);
 		self.send_chatbox.store(self.config.chatbox, relaxed);
@@ -618,7 +772,7 @@ fn form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
 fn combo(ui: &mut egui::Ui, id: &str, options: &[String], value: &mut String, shown: &str) {
 	egui::ComboBox::from_id_salt(id)
 		.selected_text(if shown.is_empty() {
-			"None found"
+			"No devices available"
 		} else {
 			shown
 		})
@@ -661,13 +815,13 @@ impl eframe::App for App {
 				ui.add_space(8.0);
 				self.transcript(ui, locked);
 				ui.add_space(12.0);
-				self.microphone_section(ui, locked);
-				self.push_to_talk_section(ui);
+				self.recording_section(ui, locked);
+				self.recording_activation_section(ui);
 				self.output_section(ui, locked);
 			});
 		});
-		self.setup_window(&ui.ctx().clone());
 		self.sync();
+		self.setup_window(&ui.ctx().clone());
 		// Keep the hand status current; fast only while it gates speech.
 		let refresh = if locked { 100 } else { 1000 };
 		ui.ctx()

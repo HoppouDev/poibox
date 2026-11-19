@@ -1,6 +1,9 @@
 //! Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
 
 mod espeak;
+mod vrchat;
+
+pub use vrchat::VrchatOutput;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -42,50 +45,73 @@ pub fn output_devices() -> Vec<String> {
 }
 
 /// Speaks queued text until dropped.
-pub struct Speaker {
-	_stream: cpal::Stream,
+pub struct Playback {
+	_streams: Vec<cpal::Stream>,
 	tx: mpsc::Sender<String>,
 }
 
-impl Speaker {
+impl Playback {
 	/// Loads Kokoro and eSpeak NG (system package on Linux, `espeak_dir` on
 	/// Windows) and opens the output device; call it off the UI thread.
-	pub fn start(model_dir: &Path, espeak_dir: &Path, device_name: &str) -> anyhow::Result<Self> {
-		let voice = Voice::load(model_dir, espeak_dir)?;
-		let device = cpal::default_host()
-			.output_devices()?
-			.find(|d| d.description().is_ok_and(|n| n.name() == device_name))
-			.with_context(|| format!("output device {device_name:?} not found"))?;
-		let supported = device.default_output_config()?;
-		let config = supported.config();
-		// Resampling from a rate PITCH times higher than generated plays it back faster.
-		let resampler = LinearResampler::create(
-			(voice.tts.sample_rate() as f32 * PITCH).round() as i32,
-			config.sample_rate as i32,
-		)
-		.context("failed to create resampler")?;
-		let queue = Arc::new(Mutex::new(VecDeque::new()));
-		let stream = match supported.sample_format() {
-			SampleFormat::F32 => build::<f32>(&device, &config, queue.clone())?,
-			SampleFormat::I16 => build::<i16>(&device, &config, queue.clone())?,
-			SampleFormat::U16 => build::<u16>(&device, &config, queue.clone())?,
-			other => return Err(anyhow!("unsupported sample format {other}")),
-		};
-		stream.play()?;
+	/// An optional monitor plays the same synthesis, resampled for its own device.
+	/// `on_stage` reports loading and synthesis; `None` means no TTS work is running.
+	pub fn start(
+		model_dir: &Path,
+		espeak_dir: &Path,
+		device_name: &str,
+		monitor_device: Option<&str>,
+		provider: &str,
+		on_stage: impl Fn(Option<&'static str>) + Send + 'static,
+	) -> anyhow::Result<Self> {
+		on_stage(Some("Loading speech synthesis model"));
+		let voice = Voice::load(model_dir, espeak_dir, provider)?;
+		on_stage(Some("Initializing playback devices"));
+		let host = cpal::default_host();
+		let mut streams = Vec::new();
+		let mut outputs = Vec::new();
+		for name in std::iter::once(device_name).chain(monitor_device.filter(|n| *n != device_name))
+		{
+			let device = host
+				.output_devices()?
+				.find(|d| d.description().is_ok_and(|n| n.name() == name))
+				.with_context(|| format!("Playback device {name:?} was not found."))?;
+			let supported = device.default_output_config()?;
+			let config = supported.config();
+			// Resampling from a rate PITCH times higher than generated plays it back faster.
+			let resampler = LinearResampler::create(
+				(voice.tts.sample_rate() as f32 * PITCH).round() as i32,
+				config.sample_rate as i32,
+			)
+			.context("failed to create resampler")?;
+			let queue = Arc::new(Mutex::new(VecDeque::new()));
+			let stream = match supported.sample_format() {
+				SampleFormat::F32 => build::<f32>(&device, &config, queue.clone())?,
+				SampleFormat::I16 => build::<i16>(&device, &config, queue.clone())?,
+				SampleFormat::U16 => build::<u16>(&device, &config, queue.clone())?,
+				other => return Err(anyhow!("unsupported sample format {other}")),
+			};
+			stream.play()?;
+			streams.push(stream);
+			outputs.push((resampler, queue));
+		}
 
 		let (tx, rx) = mpsc::channel::<String>();
-		// Ends once the Speaker is dropped and the channel closes.
+		on_stage(None);
+		// Ends once the Playback is dropped and the channel closes.
 		std::thread::spawn(move || {
 			for text in rx {
-				let Some(audio) = voice.generate(&text, 1.0 / PITCH) else {
-					continue;
-				};
-				let samples = resampler.resample(audio.samples(), true);
-				queue.lock().unwrap().extend(samples);
+				on_stage(Some("Synthesizing speech"));
+				if let Some(audio) = voice.generate(&text, 1.0 / PITCH) {
+					for (resampler, queue) in &outputs {
+						let samples = resampler.resample(audio.samples(), true);
+						queue.lock().unwrap().extend(samples);
+					}
+				}
+				on_stage(None);
 			}
 		});
 		Ok(Self {
-			_stream: stream,
+			_streams: streams,
 			tx,
 		})
 	}
@@ -106,7 +132,7 @@ struct Voice {
 }
 
 impl Voice {
-	fn load(model_dir: &Path, espeak_dir: &Path) -> anyhow::Result<Self> {
+	fn load(model_dir: &Path, espeak_dir: &Path, provider: &str) -> anyhow::Result<Self> {
 		let file = |name: &str| {
 			let path = model_dir.join(name);
 			path.exists()
@@ -116,16 +142,22 @@ impl Voice {
 		espeak::check(espeak_dir)?;
 		let lexicon_path = file("lexicon-us-en.txt")?;
 		let tokens_path = file("tokens.txt")?;
+		let model = if provider.starts_with("cpu") {
+			file("model.int8.onnx").or_else(|_| file("model.onnx"))?
+		} else {
+			file("model.onnx")?
+		};
 		let config = OfflineTtsConfig {
 			model: OfflineTtsModelConfig {
 				kokoro: OfflineTtsKokoroModelConfig {
-					model: Some(file("model.int8.onnx").or_else(|_| file("model.onnx"))?),
+					model: Some(model),
 					voices: Some(file("voices.bin")?),
 					tokens: Some(tokens_path.clone()),
 					lexicon: Some(lexicon_path.clone()),
 					..OfflineTtsKokoroModelConfig::default()
 				},
 				num_threads: 2,
+				provider: Some(provider.into()),
 				..OfflineTtsModelConfig::default()
 			},
 			max_num_sentences: 1,
@@ -233,7 +265,7 @@ where
 				frame.fill(s);
 			}
 		},
-		|e| tracing::error!("speaker stream error: {e}"),
+		|e| tracing::error!("playback stream error: {e}"),
 		None,
 	)?)
 }
@@ -263,8 +295,10 @@ fn plays_silence_through_pipewire_default() {
 #[test]
 #[ignore = "needs Kokoro and eSpeak NG downloaded by poibox's setup window"]
 fn speaks_every_word() {
-	let paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
-	let voice = Voice::load(&paths.voice(), &paths.espeak()).unwrap();
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
 	let text = "Hello from Hoppou, and other hoppous. I've got 20 cats at 3:30, okay? \
 		VRChat is gonna be cool, lol. Dr. Smith said it's 50% off.";
 	let phonemes: String = voice
@@ -300,4 +334,42 @@ fn speaks_every_word() {
 	assert!(audio.samples().len() > audio.sample_rate() as usize * 3);
 	let wav = std::env::temp_dir().join("kokoro.wav");
 	assert!(audio.save(&wav.to_string_lossy()));
+}
+
+#[test]
+#[ignore = "needs the WebGPU build, a GPU, and downloaded GPU Kokoro models"]
+fn gpu_speech_matches_cpu_levels() {
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = true;
+	let cpu = Voice::load(&paths.voice(), &paths.espeak(), "cpu").unwrap();
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "webgpu".into());
+	let gpu = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
+	for text in [
+		"Hello from Hoppou.",
+		"The quick brown fox jumps over the lazy dog.",
+	] {
+		let reference = cpu.generate(text, 1.0 / PITCH).unwrap();
+		let actual = gpu.generate(text, 1.0 / PITCH).unwrap();
+		let rms = |samples: &[f32]| {
+			(samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64)
+				.sqrt()
+		};
+		let peak = actual
+			.samples()
+			.iter()
+			.copied()
+			.map(f32::abs)
+			.fold(0.0, f32::max);
+		let level_ratio = rms(actual.samples()) / rms(reference.samples());
+		println!("{text}: peak={peak}, GPU/CPU RMS={level_ratio}");
+		let temp = std::env::temp_dir();
+		assert!(reference.save(&temp.join("poibox-cpu-speech.wav").to_string_lossy()));
+		assert!(actual.save(&temp.join("poibox-gpu-speech.wav").to_string_lossy()));
+		assert!(actual.samples().iter().all(|s| s.is_finite()), "{text}");
+		assert!(peak < 1.0, "clipped GPU speech: {peak}, {text}");
+		assert!(
+			(0.8..1.25).contains(&level_ratio),
+			"GPU/CPU RMS={level_ratio}, {text}"
+		);
+	}
 }
