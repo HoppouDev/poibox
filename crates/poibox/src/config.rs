@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use poibox_fancify::Font;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -11,6 +12,8 @@ pub struct Config {
 	pub device: String,
 	/// Send recognised text to the VRChat chatbox.
 	pub chatbox: bool,
+	/// Unicode font used for chatbox text and the transcript preview.
+	pub font: Font,
 	/// Only listen while the chosen hand is next to the head.
 	pub hand_to_talk: bool,
 	/// Use the left hand for hand-to-talk instead of the right.
@@ -28,6 +31,7 @@ impl Default for Config {
 		Self {
 			device: String::new(),
 			chatbox: true,
+			font: Font::default(),
 			hand_to_talk: true,
 			left_hand: false,
 			hand_distance_cm: 20.0,
@@ -79,6 +83,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	let config = Config {
 		device: "Mic".into(),
 		chatbox: false,
+		font: Font::Default,
 		hand_to_talk: false,
 		left_hand: true,
 		hand_distance_cm: 30.0,
@@ -87,8 +92,26 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
-	assert!(text.lines().count() == 7, "{text}");
+	assert!(text.lines().count() == 8, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.hand_distance_cm, 20.0);
+	assert_eq!(partial.font, Font::Magic);
+	for font in Font::ALL {
+		let config = Config {
+			font,
+			..config.clone()
+		};
+		let text = toml::to_string(&config).unwrap();
+		assert_eq!(toml::from_str::<Config>(&text).unwrap().font, font);
+	}
+	for removed in ["bold", "italic", "script", "monospace"] {
+		let old = text.replace("font = \"default\"", &format!("font = \"{removed}\""));
+		let restored: Config = toml::from_str(&old).unwrap();
+		let expected = Config {
+			font: Font::Magic,
+			..config.clone()
+		};
+		assert!(restored == expected, "{removed}");
+	}
 }

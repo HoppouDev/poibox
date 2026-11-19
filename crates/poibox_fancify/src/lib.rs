@@ -1,3 +1,37 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Font {
+	Default,
+	#[default]
+	#[serde(
+		alias = "bold",
+		alias = "italic",
+		alias = "script",
+		alias = "monospace"
+	)]
+	Magic,
+}
+
+impl Font {
+	pub const ALL: [Self; 2] = [Self::Default, Self::Magic];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Default => "Default (no formatting)",
+			Self::Magic => "Magic",
+		}
+	}
+
+	pub fn apply(self, input: &str) -> String {
+		match self {
+			Self::Default => input.to_owned(),
+			Self::Magic => magic(input),
+		}
+	}
+}
+
 // "magic" font table from fancify-text 1.0.0 (fontData.py); same glyphs for upper and lower case.
 const MAGIC: &str = "αႦƈԃҽϝɠԋιʝƙʅɱɳσρϙɾʂƚυʋɯxყȥ";
 
@@ -22,4 +56,15 @@ pub fn magic(input: &str) -> String {
 #[test]
 fn converts() {
 	assert_eq!(magic("Hi 𝐚!"), "ԋι α!");
+}
+
+#[test]
+fn applies_each_font_and_preserves_unsupported_characters() {
+	for (font, expected) in [(Font::Default, "Hi a! 12"), (Font::Magic, "ԋι α! 12")] {
+		assert_eq!(font.apply("Hi a! 12"), expected, "{font:?}");
+		assert!(font.apply("café 👋\n").ends_with("é 👋\n"), "{font:?}");
+		assert_eq!(font.apply("!?.,:; — 👋\n"), "!?.,:; — 👋\n", "{font:?}");
+		assert_eq!(font.apply(""), "");
+	}
+	assert_eq!(Font::Default.apply("Hi 𝐚! café 👋"), "Hi 𝐚! café 👋");
 }

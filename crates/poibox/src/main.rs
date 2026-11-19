@@ -10,6 +10,7 @@ mod theme;
 
 use eframe::egui::{self, Color32, RichText};
 use egui_lucide::Lucide;
+use poibox_fancify::Font;
 use poibox_setup::{Installer, Part, Paths, State};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
@@ -34,6 +35,7 @@ struct App {
 	/// Live copies of settings the listener thread reads while running.
 	hand_to_talk: Arc<AtomicBool>,
 	send_chatbox: Arc<AtomicBool>,
+	font: Arc<Mutex<Font>>,
 	paths: Paths,
 	installer: Installer,
 	/// The downloads window is showing.
@@ -53,6 +55,7 @@ impl Default for App {
 			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0, config.left_hand),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
+			font: Arc::new(Mutex::new(config.font)),
 			config,
 			saved,
 			chatbox: Arc::default(),
@@ -112,6 +115,7 @@ impl App {
 
 	fn start(&mut self, ctx: &egui::Context) {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
+		let font = self.font.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -133,7 +137,8 @@ impl App {
 						move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 						move |text, is_final| {
 							if send_chatbox.load(Ordering::Relaxed) {
-								chatbox.set(&poibox_fancify::magic(&text));
+								let font = *font.lock().unwrap();
+								chatbox.set(&font.apply(&text));
 							}
 							if let Some(speaker) = speaker.as_ref().filter(|_| is_final) {
 								speaker.say(&text);
@@ -244,8 +249,10 @@ impl App {
 					};
 					ui.label(RichText::new(hint).italics().weak());
 				} else {
-					ui.label(RichText::new(poibox_fancify::magic(&heard)).size(18.0));
-					ui.label(RichText::new(heard.as_str()).small().weak());
+					ui.label(RichText::new(self.config.font.apply(&heard)).size(18.0));
+					if self.config.font != Font::Default {
+						ui.label(RichText::new(heard.as_str()).small().weak());
+					}
 				}
 			});
 		if !self.error.is_empty() {
@@ -350,6 +357,19 @@ impl App {
 		let shown = self.output().to_owned();
 		section(ui, Lucide::MessageSquareText, "Output", |ui| {
 			ui.checkbox(&mut self.config.chatbox, "Send text to the VRChat chatbox");
+			form(ui, "chatbox font", |ui| {
+				ui.label("Chatbox font");
+				egui::ComboBox::from_id_salt("chatbox font")
+					.selected_text(self.config.font.name())
+					.width(ui.available_width())
+					.truncate()
+					.show_ui(ui, |ui| {
+						for font in Font::ALL {
+							ui.selectable_value(&mut self.config.font, font, font.name());
+						}
+					});
+				ui.end_row();
+			});
 			ui.add_enabled_ui(!locked, |ui| {
 				ui.checkbox(&mut self.config.speak, "Speak sentences aloud");
 				if self.config.speak {
@@ -545,6 +565,7 @@ impl App {
 		let relaxed = Ordering::Relaxed;
 		self.hand_to_talk.store(self.config.hand_to_talk, relaxed);
 		self.send_chatbox.store(self.config.chatbox, relaxed);
+		*self.font.lock().unwrap() = self.config.font;
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);
 	}

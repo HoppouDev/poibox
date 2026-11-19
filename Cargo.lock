@@ -4218,6 +4218,7 @@ dependencies = [
 name = "poibox_fancify"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "unicode_font",
 ]
 

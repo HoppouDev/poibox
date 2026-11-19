@@ -1,7 +1,7 @@
 # poibox
 
-Talk, and your words show up in the VRChat chatbox in a ɱαɠιƈ font. It can
-also read them aloud.
+Talk, and your words show up in the VRChat chatbox, plain or in a fancy
+Unicode font. It can also read them aloud.
 
 ## Install (Windows)
 
@@ -69,6 +69,9 @@ from the `poibox` folder.
    use a PipeWire virtual sink and select its monitor as VRChat's microphone;
    a graph tool such as qpwgraph can route the audio. VRChat running through
    Proton can receive chatbox OSC on the same machine.
+   **Chatbox font** switches between Magic and **Default (no formatting)**.
+   You can change it while listening; it affects the text preview and
+   chatbox. Speech stays unchanged.
 4. **Push to talk** listens only while your chosen hand is next to your head
    in SteamVR. Turn it off to always listen.
 

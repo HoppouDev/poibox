@@ -6,4 +6,5 @@ rust-version.workspace = true
 license-file.workspace = true
 
 [dependencies]
+serde.workspace = true
 unicode_font.workspace = true

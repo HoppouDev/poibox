@@ -9,6 +9,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Settings the listener thread reads while running (push to talk, chatbox on,
   hand, distance) are mirrored into atomics by `sync()` every frame. Devices,
   models and speaking are locked while running.
+- The chatbox font is saved as `Config::font` and mirrored into a mutex by
+  `sync()` so it can change while listening. The transcript uses the same
+  `Font::apply` conversion; TTS continues to receive the original text.
 - `config.rs`: `Config` saved as TOML in `dirs::config_dir()/poibox`.
   `#[serde(default)]`, so new fields need a default, not a migration. Saved
   only when changed and no pointer button is down (slider drags).

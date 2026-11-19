@@ -1,8 +1,8 @@
 # poibox: notes for agents
 
 Rust 2024 workspace for a Windows/Linux egui app: microphone speech to the VRChat
-chatbox (magic font) and/or spoken aloud. `README.md` is for users only; keep
-developer notes here and in each crate's `AGENTS.md`.
+chatbox (selectable Unicode fonts) and/or spoken aloud. `README.md` is for users
+only; keep developer notes here and in each crate's `AGENTS.md`.
 
 ## Crates
 
@@ -13,7 +13,7 @@ Each crate has its own notes:
 - [poibox_tts](crates/poibox_tts/AGENTS.md): Kokoro voice, eSpeak NG fallback
 - [poibox_osc](crates/poibox_osc/AGENTS.md): rate-limited chatbox sender
 - [poibox_vr](crates/poibox_vr/AGENTS.md): SteamVR hand-next-to-head
-- [poibox_fancify](crates/poibox_fancify/AGENTS.md): magic font conversion
+- [poibox_fancify](crates/poibox_fancify/AGENTS.md): Unicode font conversion
 - [poibox_setup](crates/poibox_setup/AGENTS.md): downloads models and eSpeak NG
 
 ## Build
