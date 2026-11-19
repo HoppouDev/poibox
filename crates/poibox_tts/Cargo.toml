@@ -11,3 +11,6 @@ cpal.workspace = true
 libloading.workspace = true
 sherpa-onnx.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+poibox_setup.workspace = true

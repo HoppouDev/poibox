@@ -25,13 +25,20 @@ const PITCH: f32 = 1.25;
 const EXTRA_LEXICON: [(&str, &str); 2] = [("hoppou", "hˈɑpO"), ("hoppous", "hˈɑpOz")];
 
 pub fn output_devices() -> Vec<String> {
-	let Ok(devices) = cpal::default_host().output_devices() else {
+	let host = cpal::default_host();
+	let default = host
+		.default_output_device()
+		.and_then(|d| d.description().ok())
+		.map(|d| d.name().to_owned());
+	let Ok(devices) = host.output_devices() else {
 		return Vec::new();
 	};
-	devices
+	let mut names: Vec<_> = devices
 		.filter_map(|d| d.description().ok())
 		.map(|d| d.name().to_owned())
-		.collect()
+		.collect();
+	names.sort_by_key(|name| Some(name) != default.as_ref());
+	names
 }
 
 /// Speaks queued text until dropped.
@@ -41,8 +48,8 @@ pub struct Speaker {
 }
 
 impl Speaker {
-	/// Loads the Kokoro model and eSpeak NG (from `espeak_dir`) and opens the
-	/// output device; takes seconds, so call it off the UI thread.
+	/// Loads Kokoro and eSpeak NG (system package on Linux, `espeak_dir` on
+	/// Windows) and opens the output device; call it off the UI thread.
 	pub fn start(model_dir: &Path, espeak_dir: &Path, device_name: &str) -> anyhow::Result<Self> {
 		let voice = Voice::load(model_dir, espeak_dir)?;
 		let device = cpal::default_host()
@@ -232,14 +239,32 @@ where
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs a running PipeWire session and output device"]
+fn plays_silence_through_pipewire_default() {
+	let host = cpal::default_host();
+	assert_eq!(host.id(), cpal::HostId::PipeWire);
+	let device = host.default_output_device().unwrap();
+	assert_eq!(output_devices()[0], device.description().unwrap().name());
+	let config = device.default_output_config().unwrap().config();
+	let queue = Arc::new(Mutex::new(VecDeque::from(vec![0.0; 4096])));
+	let stream = build::<f32>(&device, &config, queue.clone()).unwrap();
+	stream.play().unwrap();
+	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+	while !queue.lock().unwrap().is_empty() {
+		assert!(
+			std::time::Instant::now() < deadline,
+			"playback did not consume audio"
+		);
+		std::thread::sleep(std::time::Duration::from_millis(10));
+	}
+}
+
+#[test]
 #[ignore = "needs Kokoro and eSpeak NG downloaded by poibox's setup window"]
 fn speaks_every_word() {
-	let data = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("poibox");
-	let voice = Voice::load(
-		&data.join("models/kokoro-int8-multi-lang-v1_0"),
-		&data.join("espeak-ng/eSpeak NG"),
-	)
-	.unwrap();
+	let paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	let voice = Voice::load(&paths.voice(), &paths.espeak()).unwrap();
 	let text = "Hello from Hoppou, and other hoppous. I've got 20 cats at 3:30, okay? \
 		VRChat is gonna be cool, lol. Dr. Smith said it's 50% off.";
 	let phonemes: String = voice

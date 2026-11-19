@@ -22,13 +22,21 @@ const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
 
 /// Names of the available input devices.
 pub fn input_devices() -> Vec<String> {
-	let Ok(devices) = cpal::default_host().input_devices() else {
+	let host = cpal::default_host();
+	let default = host
+		.default_input_device()
+		.and_then(|d| d.description().ok())
+		.map(|d| d.name().to_owned());
+	let Ok(devices) = host.input_devices() else {
 		return Vec::new();
 	};
-	devices
+	let mut names: Vec<_> = devices
 		.filter_map(|d| d.description().ok())
 		.map(|d| d.name().to_owned())
-		.collect()
+		.collect();
+	// PipeWire lists a speaker monitor before the default microphone.
+	names.sort_by_key(|name| Some(name) != default.as_ref());
+	names
 }
 
 /// Keeps capture and recognition running; dropping it stops both.
@@ -335,16 +343,37 @@ fn model_file(dir: &Path, prefix: &str) -> anyhow::Result<String> {
 		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs a running PipeWire session and microphone"]
+fn captures_from_pipewire_default() {
+	let host = cpal::default_host();
+	assert_eq!(host.id(), cpal::HostId::PipeWire);
+	let device = host.default_input_device().unwrap();
+	assert_eq!(input_devices()[0], device.description().unwrap().name());
+	let supported = device.default_input_config().unwrap();
+	assert_eq!(supported.sample_format(), SampleFormat::F32);
+	let (tx, rx) = mpsc::channel();
+	let error = Arc::new(Mutex::new(None));
+	let stream = build::<f32>(&device, &supported.config(), tx, error.clone()).unwrap();
+	stream.play().unwrap();
+	assert!(
+		!rx.recv_timeout(std::time::Duration::from_secs(5))
+			.unwrap()
+			.is_empty()
+	);
+	assert!(error.lock().unwrap().is_none());
+}
+
 /// Needs the models in the data folder and the zipformer test wav in `models/`;
 /// run with `cargo test -p poibox_stt -- --ignored`.
 #[test]
 #[ignore]
 fn transcribes_test_wav() {
 	// Models from poibox's data folder; the test wav from the repo's `models/`.
-	let data =
-		std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("poibox/models");
-	let recognizer = recognizer(&data.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8")).unwrap();
-	let vad = vad(&data.join("silero_vad.onnx")).unwrap();
+	let paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	let recognizer = recognizer(&paths.speech()).unwrap();
+	let vad = vad(&paths.data.join("models/silero_vad.onnx")).unwrap();
 	let models = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../models"));
 	let wav = models.join("sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/test_wavs/0.wav");
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();

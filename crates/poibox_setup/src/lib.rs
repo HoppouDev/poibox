@@ -2,8 +2,10 @@
 
 use std::fs;
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +20,7 @@ const ESPEAK: &str =
 const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
 const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
 
-/// Where poibox keeps its downloads, e.g. `%LOCALAPPDATA%\poibox`.
+/// Downloads live under `%LOCALAPPDATA%\poibox` or `~/.local/share/poibox`.
 pub fn data_dir() -> Option<PathBuf> {
 	Some(dirs::data_local_dir()?.join("poibox"))
 }
@@ -43,7 +45,7 @@ impl Paths {
 		self.data.join("models").join(KOKORO)
 	}
 
-	/// The folder holding `libespeak-ng.dll` and `espeak-ng-data`.
+	/// The Windows eSpeak folder; Linux uses the system library and data instead.
 	pub fn espeak(&self) -> PathBuf {
 		self.data.join("espeak-ng").join("eSpeak NG")
 	}
@@ -75,6 +77,9 @@ impl Part {
 			Part::Speech => "NVIDIA Parakeet TDT 0.6B v2, English",
 			Part::Vad => "Silero VAD, finds where sentences start and end",
 			Part::Voice => "Kokoro, reads sentences aloud",
+			Part::Espeak if cfg!(target_os = "linux") => {
+				"eSpeak NG, install the espeak-ng package with your package manager"
+			}
 			Part::Espeak => "eSpeak NG, says words the voice doesn't know",
 		}
 	}
@@ -85,6 +90,7 @@ impl Part {
 			Part::Speech => 482,
 			Part::Vad => 1,
 			Part::Voice => 132,
+			Part::Espeak if cfg!(target_os = "linux") => 0,
 			Part::Espeak => 13,
 		}
 	}
@@ -99,7 +105,13 @@ impl Part {
 			Part::Speech => paths.speech().join("tokens.txt").is_file(),
 			Part::Vad => paths.data.join("models/silero_vad.onnx").is_file(),
 			Part::Voice => paths.voice().join("voices.bin").is_file(),
+			#[cfg(windows)]
 			Part::Espeak => paths.espeak().join("libespeak-ng.dll").is_file(),
+			#[cfg(target_os = "linux")]
+			Part::Espeak => {
+				// SAFETY: load the system eSpeak NG library without calling into it.
+				unsafe { libloading::Library::new("libespeak-ng.so.1") }.is_ok()
+			}
 		}
 	}
 
@@ -124,6 +136,13 @@ impl Part {
 	}
 
 	fn install(self, paths: &Paths, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
+		#[cfg(target_os = "linux")]
+		if self == Part::Espeak {
+			if self.installed(paths) {
+				return Ok(());
+			}
+			bail!("Install the espeak-ng package with your package manager, then try again");
+		}
 		let models = paths.data.join("models");
 		let body = download(&self.url(), self.sha256(), progress)?;
 		match self {
@@ -137,7 +156,10 @@ impl Part {
 				fs::write(&partial, bytes)?;
 				Ok(fs::rename(partial, models.join("silero_vad.onnx"))?)
 			}
+			#[cfg(windows)]
 			Part::Espeak => install_espeak(&paths.data, &body.into_bytes()?),
+			#[cfg(target_os = "linux")]
+			Part::Espeak => unreachable!("system eSpeak NG is checked before downloading"),
 		}
 	}
 }
@@ -342,6 +364,7 @@ fn unpack(body: Counted, dir: &Path, name: &str) -> anyhow::Result<()> {
 
 /// eSpeak NG only ships an MSI; an administrative install (`msiexec /a`)
 /// unpacks it to a folder without admin rights or touching the system.
+#[cfg(windows)]
 fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 	// Windows Installer failed to open (1619) an MSI saved in the data folder
 	// in testing, while one in the temp folder works.
@@ -375,6 +398,7 @@ fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[test]
+#[cfg(windows)]
 #[ignore = "downloads about 13 MB"]
 fn installs_espeak() {
 	let data = std::env::temp_dir().join("poibox-setup-test");
@@ -385,6 +409,19 @@ fn installs_espeak() {
 	assert!(Part::Espeak.installed(&paths));
 	assert!(Part::Vad.installed(&paths));
 	fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn system_espeak_is_not_downloaded() {
+	let paths = Paths::new(std::env::temp_dir().join("poibox-no-download"));
+	let installed = Part::Espeak.installed(&paths);
+	assert_eq!(Part::Espeak.size_mb(), 0);
+	let result = Part::Espeak.install(&paths, &|_| panic!("must not download eSpeak on Linux"));
+	assert_eq!(result.is_ok(), installed);
+	if let Err(error) = result {
+		assert!(error.to_string().contains("espeak-ng package"));
+	}
 }
 
 #[test]

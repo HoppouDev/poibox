@@ -19,7 +19,7 @@ struct Espeak {
 /// Loaded once and kept for the process; a failed load is retried next time.
 static ESPEAK: Mutex<Option<Espeak>> = Mutex::new(None);
 
-/// Loads eSpeak NG from `dir` (holding `libespeak-ng.dll` and `espeak-ng-data`)
+/// Loads eSpeak NG from `dir` on Windows, or the system library/data on Linux,
 /// unless already loaded; without it, words outside Kokoro's lexicon would be silent.
 pub fn check(dir: &Path) -> anyhow::Result<()> {
 	let mut espeak = ESPEAK.lock().unwrap();
@@ -55,11 +55,19 @@ pub fn phonemes(text: &str) -> Option<String> {
 }
 
 fn load(dir: &Path) -> anyhow::Result<Espeak> {
-	let dll = dir.join("libespeak-ng.dll");
+	let library = if cfg!(target_os = "linux") {
+		"libespeak-ng.so.1".into()
+	} else {
+		dir.join("libespeak-ng.dll")
+	};
 	// SAFETY: loading eSpeak NG runs only its own initialisers.
-	let lib = unsafe { Library::new(&dll) }
-		.with_context(|| format!("eSpeak NG not found at {}", dll.display()))?;
-	let data = CString::new(dir.to_string_lossy().into_owned())?;
+	let lib = unsafe { Library::new(&library) }
+		.with_context(|| format!("eSpeak NG not found at {}", library.display()))?;
+	let data = if cfg!(target_os = "linux") {
+		None
+	} else {
+		Some(CString::new(dir.to_string_lossy().into_owned())?)
+	};
 	// SAFETY: signatures match espeak-ng's speak_lib.h.
 	unsafe {
 		let initialize = *lib
@@ -69,8 +77,14 @@ fn load(dir: &Path) -> anyhow::Result<Espeak> {
 		let set_voice =
 			*lib.get::<unsafe extern "C" fn(*const c_char) -> c_int>(b"espeak_SetVoiceByName")?;
 		let text_to_phonemes = *lib.get::<TextToPhonemes>(b"espeak_TextToPhonemes")?;
-		// Synchronous output mode, default buffer, data next to the DLL, no options.
-		if initialize(2, 0, data.as_ptr(), 0) < 0 {
+		// A null data path lets Linux packages choose their own data location.
+		if initialize(
+			2,
+			0,
+			data.as_ref().map_or(std::ptr::null(), |p| p.as_ptr()),
+			0x8000,
+		) < 0
+		{
 			return Err(anyhow!("eSpeak NG failed to initialise"));
 		}
 		if set_voice(c"en-us".as_ptr()) != 0 {
@@ -133,4 +147,12 @@ fn maps_espeak_ipa() {
 	assert_eq!(to_kokoro("həlˈo^ʊ"), "həlˈO");
 	assert_eq!(to_kokoro("bˈʌtn\u{0329}"), "bˈʌtᵊn");
 	assert_eq!(to_kokoro("t^ʃˈe^ɪɚ"), "ʧˈAəɹ");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs the system espeak-ng package"]
+fn pronounces_with_system_espeak() {
+	check(Path::new("unused-on-linux")).unwrap();
+	assert!(phonemes("twenty").unwrap().contains("twˈɛn"));
 }

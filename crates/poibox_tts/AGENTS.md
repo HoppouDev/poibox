@@ -12,10 +12,13 @@ Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
   silently skipped. `Voice::phonemize` therefore builds phonemes itself:
   Kokoro's `lexicon-us-en.txt` plus `EXTRA_LEXICON` first, eSpeak NG for the
   rest, passed as `phoneme_codepoints`.
-- `espeak.rs` loads `libespeak-ng.dll` from the given folder (the one
-  `poibox_setup` unpacks) at runtime with `libloading`, so there is no link
-  dependency. It is loaded once per process; `Speaker::start` fails if it is
-  missing.
+- `espeak.rs` loads `libespeak-ng.dll` from the given folder on Windows, or
+  the system `libespeak-ng.so.1` and default data location on Linux, using
+  `libloading`. It is loaded once per process; `Speaker::start` fails if it is
+  missing. Initialization returns an error instead of exiting if data is absent.
+- CPAL uses native PipeWire on Linux when available, falling back to ALSA.
+- Device lists put the system default first. `plays_silence_through_pipewire_default`
+  is an ignored live-audio test that needs no models.
 - The IPA-to-Kokoro mapping in `to_kokoro` is adapted from kokoroxide
   (MIT OR Apache-2.0). kokoroxide itself can't be used: its `ort` 1.16
   dependency is yanked.

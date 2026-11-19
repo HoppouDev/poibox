@@ -7,6 +7,10 @@ Microphone speech-to-text with sherpa-onnx.
   partials and finished sentences.
 - Pipeline: cpal input, downmix to mono, `LinearResampler` to 16 kHz, Silero
   VAD, then Parakeet TDT 0.6B v2 (`nemo_transducer`, int8 preferred, greedy).
+- CPAL uses native PipeWire on Linux when available, falling back to ALSA.
+- Device lists put the system default first: PipeWire otherwise lists a
+  speaker monitor before the microphone. `captures_from_pipewire_default` is
+  an ignored live-audio test that needs no models.
   While speech is detected the buffer is re-decoded every 1.5 s for
   partials; a VAD segment end gives the final.
 - `silero_vad.onnx` must sit next to the model directory.

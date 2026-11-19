@@ -1,5 +1,5 @@
 // Release builds are GUI apps, so Windows opens no console window; debug builds keep it for logs.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -433,7 +433,12 @@ impl App {
 			);
 			if ui.add(open).on_hover_text("Open folder").clicked() {
 				let _ = std::fs::create_dir_all(&self.paths.data);
-				let _ = std::process::Command::new("explorer")
+				let opener = if cfg!(target_os = "linux") {
+					"xdg-open"
+				} else {
+					"explorer"
+				};
+				let _ = std::process::Command::new(opener)
 					.arg(&self.paths.data)
 					.spawn();
 			}
@@ -470,7 +475,12 @@ impl App {
 								}
 								State::Failed(_) => (Lucide::CircleAlert, RED, "Failed".to_owned()),
 								State::Missing => {
-									(Lucide::Download, OVERLAY0, format!("{} MB", part.size_mb()))
+									let label = if part.size_mb() == 0 {
+										"System package".to_owned()
+									} else {
+										format!("{} MB", part.size_mb())
+									};
+									(Lucide::Download, OVERLAY0, label)
 								}
 							};
 							ui.label(RichText::new(text).small().color(color));
@@ -497,18 +507,20 @@ impl App {
 	}
 
 	fn download_button(&mut self, ui: &mut egui::Ui) {
-		let missing: u32 = self
+		let missing: Vec<_> = self
 			.installer
 			.states()
 			.iter()
 			.filter(|(_, s)| *s != State::Installed)
-			.map(|(p, _)| p.size_mb())
-			.sum();
+			.map(|(p, _)| *p)
+			.collect();
+		let size: u32 = missing.iter().map(|p| p.size_mb()).sum();
 		let busy = self.installer.busy();
-		let (icon, label) = match (busy, missing) {
-			(true, _) => (Lucide::LoaderCircle, "Downloading…".to_owned()),
-			(false, 0) => (Lucide::CircleCheck, "All set, close".to_owned()),
-			(false, mb) => (Lucide::Download, format!("Download all ({mb} MB)")),
+		let (icon, label) = match (busy, missing.is_empty(), size) {
+			(true, _, _) => (Lucide::LoaderCircle, "Downloading…".to_owned()),
+			(false, true, _) => (Lucide::CircleCheck, "All set, close".to_owned()),
+			(false, false, 0) => (Lucide::RefreshCw, "Check again".to_owned()),
+			(false, false, mb) => (Lucide::Download, format!("Download all ({mb} MB)")),
 		};
 		let button = egui::Button::image_and_text(
 			icon.size(18.0).color(CRUST).image(),
@@ -518,7 +530,7 @@ impl App {
 		.corner_radius(10)
 		.min_size(egui::vec2(ui.available_width(), 42.0));
 		if ui.add_enabled(!busy, button).clicked() {
-			if missing == 0 {
+			if missing.is_empty() {
 				self.setup_open = false;
 			} else {
 				let ctx = ui.ctx().clone();

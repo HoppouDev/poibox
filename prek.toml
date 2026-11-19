@@ -19,11 +19,11 @@ hooks = [
   { id = "rumdl-check", args = ["--fix", "--no-code-block-tools"] },
 ]
 
-# cargo runs at below-normal priority so games (VRChat) don't lag during builds.
+# Run prek at below-normal priority (Windows) or with nice (Linux).
 [[repos]]
 repo = "local"
 hooks = [
   { id = "fmt", name = "rustfmt", entry = "cargo fmt --all --check", language = "system", pass_filenames = false, types = ["rust"] },
-  { id = "clippy", name = "Clippy", entry = "cmd /c start /belownormal /b /wait cargo clippy --workspace -- -D warnings", language = "system", pass_filenames = false, types = ["rust"] },
+  { id = "clippy", name = "Clippy", entry = "cargo clippy --workspace -- -D warnings", language = "system", pass_filenames = false, types = ["rust"] },
   { id = "cog-verify", name = "Conventional commit", entry = "cog verify --file", language = "system", stages = ["commit-msg"] },
 ]

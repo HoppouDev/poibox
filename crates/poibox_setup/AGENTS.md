@@ -1,7 +1,8 @@
 # poibox_setup
 
 Downloads what poibox needs into the data folder
-(`dirs::data_local_dir()/poibox`, e.g. `%LOCALAPPDATA%\poibox`).
+(`dirs::data_local_dir()/poibox`, e.g. `%LOCALAPPDATA%\poibox` on Windows or
+`~/.local/share/poibox` on Linux).
 
 - `Part`: Parakeet, Silero VAD, Kokoro and eSpeak NG, each with its URL,
   display size, install check and installer. `Paths` gives where each lives;
@@ -16,8 +17,11 @@ Downloads what poibox needs into the data folder
 - Archives (`.tar.bz2`) are streamed from `ureq` through `bzip2` into `tar`,
   unpacked into a `.partial` folder and renamed, so an interrupted download
   never looks installed.
-- eSpeak NG only ships an MSI: `msiexec /a` (administrative install) unpacks it
+- Windows eSpeak NG uses an MSI: `msiexec /a` (administrative install) unpacks it
   to a folder without admin rights. `TARGETDIR` is passed with `raw_arg`
   because msiexec wants the quotes around the value only.
+- Linux uses the system `espeak-ng` package, checked by loading
+  `libespeak-ng.so.1`. It has zero download size; attempting to install it
+  reports the package requirement without downloading a Windows MSI.
 - `installs_espeak` (13 MB, temp folder) and `installs_everything` (about
   630 MB, real data folder) are ignored tests.

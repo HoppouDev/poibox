@@ -10,3 +10,6 @@ anyhow.workspace = true
 cpal.workspace = true
 sherpa-onnx.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+poibox_setup.workspace = true

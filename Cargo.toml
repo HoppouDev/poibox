@@ -11,7 +11,7 @@ license-file = "LICENSE.md"
 [workspace.dependencies]
 anyhow = "1.0.104"
 bzip2 = "0.6.1"
-cpal = "0.18.2"
+cpal = { version = "0.18.2", features = ["pipewire"] }
 dirs = "7.0.0"
 eframe = "0.37.0"
 egui-lucide = "0.2.0"
