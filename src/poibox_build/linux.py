@@ -1,16 +1,14 @@
 """Stage the current Linux build and its audio/runtime dependencies."""
 
-import hashlib
 import platform
 import re
 import shutil
 import subprocess
-import tomllib
-import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSETS = Path(__file__).resolve().parent
+from .common import root
+
+ASSETS = root / "packaging/linux"
 APP_ID = "io.github.HoppouDev.poibox"
 BASE_LIBS = {
     "libc.so.6",
@@ -20,40 +18,31 @@ BASE_LIBS = {
     "libpthread.so.0",
     "ld-linux-x86-64.so.2",
 }
+ESPEAK_DATA_DIRS = (
+    Path("/usr/share/espeak-ng-data"),
+    Path("/usr/lib/espeak-ng-data"),
+    Path("/usr/lib64/espeak-ng-data"),
+)
 
 
-def version():
-    return tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"][
-        "version"
-    ]
+def espeak_data(library: Path) -> Path:
+    candidates = (library.resolve().parent / "espeak-ng-data", *ESPEAK_DATA_DIRS)
+    for directory in candidates:
+        if (directory / "phontab").is_file():
+            return directory
+    raise SystemExit(
+        "Install espeak-ng data before packaging; searched: "
+        + ", ".join(str(directory) for directory in candidates)
+    )
 
 
-def download(url, digest, path):
-    if not path.exists():
-        partial = path.with_suffix(".partial")
-        with (
-            urllib.request.urlopen(url, timeout=30) as source,
-            partial.open("wb") as output,
-        ):
-            shutil.copyfileobj(source, output)
-        with partial.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-                partial.unlink()
-                raise SystemExit(f"Download checksum mismatch: {url}")
-        partial.replace(path)
-    with path.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-            raise SystemExit(f"Cached download changed; remove {path} and retry")
-    path.chmod(0o755)
-
-
-def dependencies(file):
+def dependencies(file: Path) -> list[Path]:
     output = subprocess.check_output(
         ["ldd", str(file)], text=True, stderr=subprocess.STDOUT
     )
     if "=> not found" in output:
         raise SystemExit(f"Unresolved dependency in {file}:\n{output}")
-    paths = []
+    paths: list[Path] = []
     for line in output.splitlines():
         match = re.match(r"\s*(?:\S+\s+=>\s+)?(/.+?)\s+\(0x", line)
         if match:
@@ -61,12 +50,12 @@ def dependencies(file):
     return paths
 
 
-def stage(prefix, *, bundle_glibc):
+def stage(prefix: Path, *, bundle_glibc: bool) -> None:
     if platform.system() != "Linux" or platform.machine().lower() != "x86_64":
         raise SystemExit("Linux packages currently require an x86_64 Linux build host")
-    source = ROOT / "dist/linux"
+    source = root / "dist/linux"
     if not (source / "poibox").is_file():
-        raise SystemExit("Build dist/linux/poibox first (python3 scripts/build-gpu.py)")
+        raise SystemExit("Build dist/linux/poibox first (uv run poibox-build gpu)")
     for directory in [
         "bin",
         "libexec",
@@ -121,7 +110,7 @@ def stage(prefix, *, bundle_glibc):
         seeds.extend(folder.glob("*.so"))
     (prefix / "share/pipewire").mkdir()
     shutil.copy2(config_root / "client.conf", prefix / "share/pipewire/client.conf")
-    shutil.copytree("/usr/share/espeak-ng-data", prefix / "share/espeak-ng-data")
+    shutil.copytree(espeak_data(Path(espeak[1])), prefix / "share/espeak-ng-data")
     libraries = {p.name: p for p in [Path(espeak[1]), *source.glob("*.so*")]}
     for seed in seeds:
         for file in dependencies(seed):
@@ -135,8 +124,8 @@ def stage(prefix, *, bundle_glibc):
     for name, file in libraries.items():
         shutil.copy2(file, prefix / "lib" / name)
     licenses = prefix / "share/licenses/poibox"
-    shutil.copy2(ROOT / "LICENSE.md", licenses / "MIT.txt")
-    for file in (ROOT / "crates/poibox/assets/fonts").glob("*.txt"):
+    shutil.copy2(root / "LICENSE.md", licenses / "MIT.txt")
+    for file in (root / "crates/poibox/assets/fonts").glob("*.txt"):
         shutil.copy2(file, licenses / file.name)
     for file in source.glob("WebGPU-*"):
         shutil.copy2(file, licenses / file.name)

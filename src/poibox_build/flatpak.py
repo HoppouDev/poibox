@@ -1,35 +1,31 @@
-#!/usr/bin/env python3
 """Build a Flatpak bundle from dist/linux using flatpak's native export tools."""
 
-import os
 import shutil
 import subprocess
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import APP_ID, ROOT, stage, version
+from loguru import logger
+
+from .common import lower_priority, root, version
+from .linux import APP_ID, ASSETS, stage
 
 
-def main():
+def build() -> None:
     if not shutil.which("flatpak"):
         raise SystemExit("Install flatpak before building the bundle")
-    priority = os.getpriority(os.PRIO_PROCESS, 0)
-    if priority < 10:
-        os.nice(10 - priority)
-    work = ROOT / "target/linux-packaging/flatpak"
+    lower_priority()
+    work = root / "target/linux-packaging/flatpak"
     work.mkdir(parents=True, exist_ok=True)
     build = work / "build"
     if build.exists():
         shutil.rmtree(build)
     stage(build / "files", bundle_glibc=False)
-    shutil.copy2(Path(__file__).parent / "metadata", build / "metadata")
+    shutil.copy2(ASSETS / "flatpak/metadata", build / "metadata")
     subprocess.run(["flatpak", "build-finish", str(build)], check=True)
     subprocess.run(
         ["flatpak", "build-export", str(work / "repo"), str(build), "stable"],
         check=True,
     )
-    output = ROOT / "dist/linux" / f"poibox-{version()}-x86_64.flatpak"
+    output = root / "dist/linux" / f"poibox-{version()}-x86_64.flatpak"
     subprocess.run(
         [
             "flatpak",
@@ -42,8 +38,4 @@ def main():
         ],
         check=True,
     )
-    print(f"Flatpak ready: {output}")
-
-
-if __name__ == "__main__":
-    main()
+    logger.info(f"Flatpak ready: {output}")

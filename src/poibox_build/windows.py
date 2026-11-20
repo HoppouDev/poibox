@@ -1,7 +1,5 @@
-#!/usr/bin/env python3
 """Build Windows x64 on Linux using cargo-xwin, optionally with WebGPU support."""
 
-import argparse
 import os
 import platform
 import shutil
@@ -9,23 +7,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-from distribution import package
-from windows_cross import configure_windows
+from loguru import logger
+
+from .common import lower_priority, root
+from .distribution import package
+from .windows_cross import configure_windows
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--gpu", action="store_true", help="Include optional GPU acceleration"
-    )
-    parser.add_argument("--jobs", type=int, default=2)
-    args = parser.parse_args()
+def build(gpu: bool = False, jobs: int = 2) -> None:
     if platform.system() != "Linux":
-        parser.error(
+        raise SystemExit(
             "This helper runs on Linux; use the normal build commands on Windows"
         )
-    if args.jobs < 1:
-        parser.error("--jobs must be positive")
+    if jobs < 1:
+        raise SystemExit("--jobs must be positive")
     required = [
         "cargo-xwin",
         "clang-cl",
@@ -37,22 +32,21 @@ def main():
     ]
     missing = [name for name in required if shutil.which(name) is None]
     if missing:
-        parser.error(
+        raise SystemExit(
             "Missing build tools: " + ", ".join(missing) + ". See README.md for setup."
         )
-    priority = os.getpriority(os.PRIO_PROCESS, 0)
-    if priority < 10:
-        os.nice(10 - priority)
-    root = Path(__file__).resolve().parent.parent
-    if args.gpu:
+    lower_priority()
+    if gpu:
         subprocess.run(
             [
                 sys.executable,
-                str(root / "scripts" / "build-gpu.py"),
+                "-m",
+                "poibox_build",
+                "gpu",
                 "--target",
                 "x86_64-pc-windows-msvc",
                 "--jobs",
-                str(args.jobs),
+                str(jobs),
             ],
             cwd=root,
             check=True,
@@ -74,7 +68,7 @@ def main():
                 "--target",
                 "x86_64-pc-windows-msvc",
                 "--jobs",
-                str(args.jobs),
+                str(jobs),
             ],
             cwd=root,
             env=env,
@@ -86,8 +80,4 @@ def main():
         executable = package(
             root, target / "x86_64-pc-windows-msvc" / "release", "windows"
         )
-        print(f"Windows build ready: {executable}")
-
-
-if __name__ == "__main__":
-    main()
+        logger.info(f"Windows build ready: {executable}")

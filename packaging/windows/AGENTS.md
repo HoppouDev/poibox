@@ -1,8 +1,9 @@
 # Windows packaging
 
-- `build.py` packages the current `dist/windows` output; run the Windows build
-  helper first. The app version comes from root `Cargo.toml`. Setup executables
-  are written to `dist/windows` and are never included in the next payload.
+- `uv run poibox-build installer` packages the current `dist/windows` output;
+  run the Windows build helper first. The app version comes from root
+  `Cargo.toml`. Setup executables are written to `dist/windows` and are never
+  included in the next payload.
 - `poibox.iss` requires Inno Setup 7. `WizardStyle=modern dark` styles both Setup
   and Uninstall. Keep `PrivilegesRequired=lowest`, no privilege override, and
   a Local AppData default directory. Shortcuts and uninstall registration are
@@ -21,7 +22,8 @@
 - Only owned runtime files are cleared during upgrades (including GPU to CPU).
   Never recursively delete the app directory, models or configuration during
   uninstall. SteamVR startup should be unregistered in the app before removal.
-- `python3 -m unittest discover -s packaging/windows -p 'test_*.py'` checks payload
-  selection, local runtime validation and cached-download integrity offline.
-  Use a separate private Wine prefix for actual install/uninstall checks; verify
-  HKCU registration, a positive calculated size, no HKLM entry and retained data.
+- `uv run pytest tests/test_windows.py tests/test_common.py` checks payload
+  selection, local runtime validation and cached-download integrity offline. Use
+  a separate private Wine prefix for actual install/uninstall checks; verify
+  HKCU registration, a positive calculated size, no HKLM entry and retained
+  data.

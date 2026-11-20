@@ -1,0 +1,35 @@
+[project]
+name = "poibox-build"
+version = "0.1.0"
+description = "Repository-local build and packaging tools for poibox"
+requires-python = ">=3.12"
+dependencies = ["typer>=0.20", "loguru>=0.7"]
+
+[project.scripts]
+poibox-build = "poibox_build.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["ruff>=0.14", "basedpyright>=1.32", "pytest>=8.4"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ANN"]
+
+[tool.basedpyright]
+include = ["src", "tests"]
+pythonVersion = "3.12"
+pythonPlatform = "All"
+typeCheckingMode = "strict"
+reportMissingParameterType = "error"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

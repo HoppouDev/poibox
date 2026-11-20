@@ -1,21 +1,18 @@
-#!/usr/bin/env python3
 """Build an x86_64 AppImage from dist/linux without needing FUSE to package it."""
 
 import os
 import shutil
 import subprocess
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import APP_ID, ASSETS, ROOT, download, stage, version
+from loguru import logger
+
+from .common import download, lower_priority, root, version
+from .linux import APP_ID, ASSETS, stage
 
 
-def main():
-    priority = os.getpriority(os.PRIO_PROCESS, 0)
-    if priority < 10:
-        os.nice(10 - priority)
-    work = ROOT / "target/linux-packaging/appimage"
+def build() -> None:
+    lower_priority()
+    work = root / "target/linux-packaging/appimage"
     work.mkdir(parents=True, exist_ok=True)
     tool = work / "appimagetool-x86_64.AppImage"
     runtime = work / "runtime-x86_64"
@@ -29,16 +26,18 @@ def main():
         "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
         runtime,
     )
+    tool.chmod(0o755)
+    runtime.chmod(0o755)
     appdir = work / "poibox.AppDir"
     if appdir.exists():
         shutil.rmtree(appdir)
     stage(appdir / "usr", bundle_glibc=True)
-    shutil.copy2(Path(__file__).parent / "AppRun", appdir / "AppRun")
+    shutil.copy2(ASSETS / "appimage/AppRun", appdir / "AppRun")
     (appdir / "AppRun").chmod(0o755)
     for suffix in ["desktop", "svg"]:
         shutil.copy2(ASSETS / f"{APP_ID}.{suffix}", appdir / f"{APP_ID}.{suffix}")
     (appdir / ".DirIcon").symlink_to(f"{APP_ID}.svg")
-    output = ROOT / "dist/linux" / f"poibox-{version()}-x86_64.AppImage"
+    output = root / "dist/linux" / f"poibox-{version()}-x86_64.AppImage"
     env = os.environ.copy()
     env["ARCH"] = "x86_64"
     subprocess.run(
@@ -57,8 +56,4 @@ def main():
         env=env,
         check=True,
     )
-    print(f"AppImage ready: {output}")
-
-
-if __name__ == "__main__":
-    main()
+    logger.info(f"AppImage ready: {output}")

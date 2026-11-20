@@ -23,6 +23,10 @@ hooks = [
 [[repos]]
 repo = "local"
 hooks = [
+  { id = "ruff", name = "Ruff", entry = "uv run --locked ruff check", language = "system", types = ["python"] },
+  { id = "ruff-format", name = "Ruff format", entry = "uv run --locked ruff format --check", language = "system", types = ["python"] },
+  { id = "basedpyright", name = "basedpyright (strict types)", entry = "uv run --locked basedpyright", language = "system", pass_filenames = false, files = "(\\.py$|^pyproject\\.toml$|^uv\\.lock$)" },
+  { id = "pytest", name = "Python tests", entry = "uv run --locked pytest", language = "system", pass_filenames = false, types = ["python"] },
   { id = "fmt", name = "rustfmt", entry = "cargo fmt --all --check", language = "system", pass_filenames = false, types = ["rust"] },
   { id = "clippy", name = "Clippy", entry = "cargo clippy --workspace -- -D warnings", language = "system", pass_filenames = false, types = ["rust"] },
   { id = "cog-verify", name = "Conventional commit", entry = "cog verify --file", language = "system", stages = ["commit-msg"] },

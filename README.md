@@ -57,11 +57,13 @@ eSpeak NG comes from your system packages. Downloads are saved under
 ## Build all platforms
 
 From an x64 Linux host with the Linux, Windows cross-build and packaging
-requirements below installed:
+requirements below installed, install [uv](https://docs.astral.sh/uv/) and
+run `uv sync --locked` once. Python 3.12 or newer is required; uv manages the
+Python dependencies and virtual environment. Then run:
 
 ```sh
-python3 scripts/build-all.py        # CPU apps and all packages
-python3 scripts/build-all.py --gpu  # GPU-capable apps and all packages
+uv run poibox-build all        # CPU apps and all packages
+uv run poibox-build all --gpu  # GPU-capable apps and all packages
 ```
 
 This builds the Linux app, AppImage and Flatpak, then the Windows app and
@@ -72,11 +74,11 @@ first error, so packaging never continues after a failed app build.
 
 ## Linux AppImage and Flatpak
 
-Build the Linux shipping files first with `python3 scripts/build-gpu.py`, then:
+Build the Linux shipping files first with `uv run poibox-build gpu`, then:
 
 ```sh
-python3 packaging/linux/appimage/build.py
-python3 packaging/linux/flatpak/build.py
+uv run poibox-build appimage
+uv run poibox-build flatpak
 ```
 
 The helpers use Python 3.12 or newer, `ldd`, `ldconfig`, the installed audio
@@ -144,8 +146,8 @@ cargo install --locked cargo-xwin
 Then, from the poibox folder:
 
 ```sh
-python3 scripts/build-windows.py        # CPU build
-python3 scripts/build-windows.py --gpu  # Optional GPU acceleration
+uv run poibox-build windows        # CPU build
+uv run poibox-build windows --gpu  # Optional GPU acceleration
 ```
 
 The helper runs at below-normal priority with two jobs; use `--jobs N` to
@@ -167,7 +169,7 @@ the Windows PC. Models and voice components still install through the app.
 After building the Windows app, create its installer:
 
 ```sh
-python3 packaging/windows/build.py
+uv run poibox-build installer
 ```
 
 On Linux, install Wine and `cabextract` first. The helper downloads a
@@ -175,7 +177,7 @@ hash-verified Inno Setup 7 compiler into `target/windows-installer`, using a
 private Wine environment. It uses a desktop session; headless builders can
 run it under `xvfb-run`. On Windows, install
 [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads) and run the helper
-with `python` in a Visual Studio developer terminal.
+with `uv run poibox-build installer` in a Visual Studio developer terminal.
 
 The result is `dist/windows/poibox-<version>-windows-x64-setup.exe`. It packages
 the current CPU or GPU build in `dist/windows`; GPU installers include the
@@ -296,7 +298,7 @@ on the CPU. One Kokoro upsampling operation also runs on the CPU to avoid
 distorted speech on AMD GPUs. Pronunciation and audio processing stay on the CPU.
 
 Install Python 3.12 or newer alongside the normal build tools. From the poibox
-folder, run `python scripts/build-gpu.py` (use a Visual Studio developer
+folder, run `uv run poibox-build gpu` (use a Visual Studio developer
 terminal on Windows). The helper downloads a pinned WebGPU plugin and builds
 at below-normal priority with two jobs. Python is only needed for building.
 Linux needs a working Vulkan driver and loader; Windows needs a DirectX 12

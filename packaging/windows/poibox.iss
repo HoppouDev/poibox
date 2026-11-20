@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #error Run packaging/windows/build.py to supply the version and shipping files.
+  #error Run uv run poibox-build installer to supply the version and shipping files.
 #endif
 
 [Setup]

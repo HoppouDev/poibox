@@ -35,33 +35,44 @@ Each crate has its own notes:
   `~/.local/share/poibox`) by `poibox_setup`. Tests that need them are
   `#[ignore]`d: `cargo test --workspace -- --include-ignored`.
 - Build helpers package shipping files in gitignored `dist/linux` or
-  `dist/windows` through `scripts/distribution.py`. Only that platform folder
-  is replaced after copies succeed, clearing stale GPU files on CPU builds.
-  Cargo and native build caches remain in `target` (or `CARGO_TARGET_DIR`).
-- Windows installers are built by `packaging/windows/build.py`; packaging and
+  `dist/windows` through `src/poibox_build/distribution.py`. Only that platform
+  folder is replaced after copies succeed, clearing stale GPU files on CPU
+  builds. Cargo and native build caches remain in `target` (or
+  `CARGO_TARGET_DIR`).
+- Windows installers are built by `uv run poibox-build installer`; packaging and
   per-user installation rules are in [its notes](packaging/windows/AGENTS.md).
-- Linux AppImage and Flatpak helpers live under `packaging/linux/appimage`
-  and `packaging/linux/flatpak`; read [their notes](packaging/linux/AGENTS.md).
-- `scripts/build-all.py [--gpu] [--jobs N]` drives both x64 platforms from
+- Linux packaging modules are in `src/poibox_build`; assets stay under
+  `packaging/linux/appimage` and `packaging/linux/flatpak`. Read
+  [their notes](packaging/linux/AGENTS.md).
+- `uv run poibox-build all [--gpu] [--jobs N]` drives both x64 platforms from
   Linux: native app, AppImage, Flatpak, Windows cross-build, then Inno Setup.
   CPU is the default; GPU selects the existing shared-runtime helpers. Run
   stages sequentially to avoid Cargo/cache races and dist replacement after
-  packaging. CPU staging honors `CARGO_TARGET_DIR`; inherited native-library
-  and target overrides are cleared. Stop at the first failed step.
+  packaging. CPU staging honors `CARGO_TARGET_DIR`; inherited native-library and
+  target overrides are cleared. Stop at the first failed step.
 
 ## Conventions
 
-- Hard tabs (`rustfmt.toml`); dependencies only in `[workspace.dependencies]`.
+- Rust uses hard tabs (`rustfmt.toml`); Rust dependencies belong only in
+  `[workspace.dependencies]`. Python dependencies belong in `pyproject.toml`.
 - Conventional commits, checked by `cog verify`.
-- prek hooks: whitespace, TOML, rumdl, rustfmt, Clippy `-D warnings`. Clippy
-  may rewrite `Cargo.lock`; stage it again before retrying a commit.
+- Python tools live in `src/poibox_build`; packaging assets stay in `packaging`.
+  Use `uv sync --locked` and `uv run poibox-build --help`. Dependencies are
+  locked in `uv.lock`; no Python dependencies are shipped with the Rust app.
+- `uv run pytest` runs the offline suite. Run `uv run ruff check .`,
+  `uv run ruff format --check .` and `uv run basedpyright` before commits.
+  Strict basedpyright includes source and tests; annotate function boundaries
+  and fix errors instead of adding broad ignores or a baseline.
+- prek hooks: whitespace, TOML, rumdl, Ruff lint/format, strict basedpyright,
+  pytest, rustfmt, Clippy `-D warnings`. Clippy may rewrite `Cargo.lock`; stage
+  it again before retrying a commit.
 
 ## Optional GPU build
 
 - The default sherpa dependency has no explicit linking features; upstream
   selects its CPU static libraries. App feature `gpu` selects shared linking
   instead, so static/shared are never enabled together.
-- `scripts/build-gpu.py` downloads hash-pinned sherpa-onnx 2.0.1 source and
+- `uv run poibox-build gpu` downloads hash-pinned sherpa-onnx 2.0.1 source and
   applies `scripts/sherpa-onnx-gpu.patch`. It adds the WebGPU provider and uses
   ONNX Runtime's public plugin API, without private provider ABI dependencies.
   The official WebGPU 0.5.0 binary and its licenses come from pinned wheel
@@ -87,23 +98,23 @@ Each crate has its own notes:
 
 ## Windows cross-builds
 
-- `scripts/build-windows.py [--gpu]` targets `x86_64-pc-windows-msvc` from
-  Linux using cargo-xwin. Both variants default to two jobs and nice 10.
-  The CPU build clears inherited `SHERPA_ONNX_LIB_DIR` to avoid Linux libraries.
-- `scripts/windows_cross.py` reads cargo-xwin’s exported environment as data,
-  never shell code. `windows-toolchain.cmake` wraps its generated SDK toolchain
-  and forces Release `/MT` for OpenVR’s legacy CMake runtime policy. The
-  hyphenated `CMAKE_TOOLCHAIN_FILE_<target>` takes priority over cargo-xwin’s
-  underscored setting in cmake-rs. A content stamp invalidates only the Windows
-  OpenVR cache when toolchain files change, since cmake-rs does not track them.
+- `uv run poibox-build windows [--gpu]` targets `x86_64-pc-windows-msvc` from
+  Linux using cargo-xwin. Both variants default to two jobs and nice 10. The CPU
+  build clears inherited `SHERPA_ONNX_LIB_DIR` to avoid Linux libraries.
+- `src/poibox_build/windows_cross.py` reads cargo-xwin’s exported environment as
+  data, never shell code. `windows-toolchain.cmake` wraps its generated SDK
+  toolchain and forces Release `/MT` for OpenVR’s legacy CMake runtime policy.
+  The hyphenated `CMAKE_TOOLCHAIN_FILE_<target>` takes priority over
+  cargo-xwin’s underscored setting in cmake-rs. A content stamp invalidates only
+  the Windows OpenVR cache when toolchain files change, since cmake-rs does not
+  track them.
 - The helper provides a local `PathCch.lib` import-library alias under
   `target/windows-cross/lib`; OpenVR’s pragma casing differs from the SDK on
   Linux. It adds that directory to `LIB`, leaving the SDK cache untouched.
 - GPU cross-builds reuse the pinned source/patch and Windows wheel from
-  `build-gpu.py --target x86_64-pc-windows-msvc`. Native builds/installations
+  `uv run poibox-build gpu --target x86_64-pc-windows-msvc`. Native caches
   live in `target/gpu-native/windows-x86_64`, separate from Linux GPU caches.
-  Final DLLs and WebGPU licenses are copied beside the Windows executable.
-  The plugin’s MSVC runtime imports require the x64 Visual C++ Redistributable.
-- `python3 -m unittest discover -s scripts -p 'test_*.py'` checks environment
-  decoding, toolchain-cache invalidation and shipping-folder replacement
-  without downloading or compiling.
+  Final DLLs and WebGPU licenses are copied beside the Windows executable. The
+  plugin’s MSVC runtime imports require the x64 Visual C++ Redistributable.
+- `uv run pytest` checks environment decoding, toolchain-cache invalidation and
+  shipping-folder replacement without downloading or compiling.

@@ -1,41 +1,22 @@
-#!/usr/bin/env python3
 """Build optional WebGPU acceleration (Python 3.12+, CMake and Git required)."""
 
-import argparse
-import hashlib
 import os
 import platform
 import shutil
 import subprocess
 import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 from zipfile import ZipFile
 
-from distribution import package
-from windows_cross import configure_windows
+from loguru import logger
+
+from .common import download, lower_priority, root
+from .distribution import package
+from .windows_cross import configure_windows
 
 
-def download(url, digest, path):
-    if not path.exists():
-        partial = path.with_suffix(".partial")
-        with (
-            urllib.request.urlopen(url, timeout=30) as response,
-            partial.open("wb") as output,
-        ):
-            shutil.copyfileobj(response, output)
-        with partial.open("rb") as downloaded:
-            if hashlib.file_digest(downloaded, "sha256").hexdigest() != digest:
-                partial.unlink()
-                raise SystemExit(f"Source checksum mismatch: {url}")
-        partial.rename(path)
-    with path.open("rb") as downloaded:
-        if hashlib.file_digest(downloaded, "sha256").hexdigest() != digest:
-            raise SystemExit(f"Source checksum mismatch; remove {path} and retry")
-
-
-def unpack_source(archive, source):
+def unpack_source(archive: Path, source: Path) -> None:
     with tempfile.TemporaryDirectory(dir=source.parent) as staging:
         with tarfile.open(archive) as bundle:
             # Example-only symlinks include absolute paths and need Windows privileges.
@@ -44,41 +25,18 @@ def unpack_source(archive, source):
         (Path(staging) / source.name).rename(source)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument(
-        "--target",
-        choices=["x86_64-pc-windows-msvc"],
-        help="Cross-compile Windows from Linux",
-    )
-    args = parser.parse_args()
-    if args.jobs < 1:
-        parser.error("--jobs must be positive")
+def build(jobs: int = 2, target: str | None = None) -> None:
     if platform.system() not in (
         "Linux",
         "Windows",
     ) or platform.machine().lower() not in ("x86_64", "amd64"):
-        parser.error("GPU builds currently support x64 Linux and Windows")
-    cross_windows = args.target is not None
+        raise SystemExit("GPU builds currently support x64 Linux and Windows")
+    cross_windows = target is not None
     if cross_windows and platform.system() != "Linux":
-        parser.error("--target is for Linux hosts; omit it for native builds")
+        raise SystemExit("--target is for Linux hosts; omit it for native builds")
     windows = os.name == "nt" or cross_windows
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
+    lower_priority()
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetCurrentProcess.restype = wintypes.HANDLE
-        kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        if not kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000):
-            raise ctypes.WinError(ctypes.get_last_error())
-    else:
-        priority = os.getpriority(os.PRIO_PROCESS, 0)
-        if priority < 10:
-            os.nice(10 - priority)
-
-    root = Path(__file__).resolve().parent.parent
     work = root / "target" / "gpu-native"
     work.mkdir(parents=True, exist_ok=True)
     archive = work / "sherpa-onnx-v2.0.1.tar.gz"
@@ -180,7 +138,7 @@ def main():
             "--config",
             "Release",
             "--parallel",
-            str(args.jobs),
+            str(jobs),
         ],
         env=env,
         check=True,
@@ -204,7 +162,7 @@ def main():
                 contents.read(f"onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/{name}")
             )
     env["SHERPA_ONNX_LIB_DIR"] = str(lib)
-    env["CARGO_BUILD_JOBS"] = str(args.jobs)
+    env["CARGO_BUILD_JOBS"] = str(jobs)
     subprocess.run(
         [
             "cargo",
@@ -215,7 +173,7 @@ def main():
             "poibox",
             "--features",
             "gpu",
-            *(["--target", args.target] if cross_windows else []),
+            *(["--target", target] if cross_windows else []),
         ],
         cwd=root,
         env=env,
@@ -225,14 +183,10 @@ def main():
     if not target_dir.is_absolute():
         target_dir = root / target_dir
     cargo_output = (
-        target_dir / args.target / "release"
-        if cross_windows
+        target_dir / target / "release"
+        if target is not None
         else target_dir / "release"
     )
     executable = package(root, cargo_output, "windows" if windows else "linux", lib)
-    print(f"GPU build ready: {executable}")
-    print(f"Native libraries: {lib}")
-
-
-if __name__ == "__main__":
-    main()
+    logger.info(f"GPU build ready: {executable}")
+    logger.info(f"Native libraries: {lib}")

@@ -8,13 +8,13 @@ import subprocess
 from pathlib import Path
 
 
-def xwin_environment(root):
+def xwin_environment(root: Path) -> dict[str, str]:
     output = subprocess.check_output(
         ["cargo", "xwin", "env", "--target", "x86_64-pc-windows-msvc"],
         cwd=root,
         text=True,
     )
-    env = {}
+    env: dict[str, str] = {}
     for line in output.splitlines():
         if not line.strip():
             continue
@@ -28,7 +28,7 @@ def xwin_environment(root):
     return env
 
 
-def configure_windows(root, env):
+def configure_windows(root: Path, env: dict[str, str]) -> str:
     values = xwin_environment(root)
     original = values.get("CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc")
     if not original:

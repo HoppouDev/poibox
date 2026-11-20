@@ -3,7 +3,7 @@ fn main() {
 	if std::env::var_os("CARGO_FEATURE_GPU").is_some() {
 		assert!(
 			std::env::var_os("SHERPA_ONNX_LIB_DIR").is_some(),
-			"GPU builds need the patched native libraries. Run python scripts/build-gpu.py first."
+			"GPU builds need the patched native libraries. Run uv run poibox-build gpu first."
 		);
 	}
 	if std::env::var_os("CARGO_FEATURE_GPU").is_some()

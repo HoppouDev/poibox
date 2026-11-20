@@ -5,7 +5,9 @@ import tempfile
 from pathlib import Path
 
 
-def package(root, build, platform, libraries=None):
+def package(
+    root: Path, build: Path, platform: str, libraries: Path | None = None
+) -> Path:
     executable = "poibox.exe" if platform == "windows" else "poibox"
     dist = root / "dist"
     dist.mkdir(parents=True, exist_ok=True)

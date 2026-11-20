@@ -1,14 +1,14 @@
-#!/usr/bin/env python3
 """Package dist/windows as a per-user Inno Setup installer (Python 3.12+)."""
 
-import hashlib
 import os
 import shutil
 import subprocess
 import tempfile
-import tomllib
-import urllib.request
 from pathlib import Path
+
+from loguru import logger
+
+from .common import download, lower_priority, root, version
 
 INNO_URL = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
 INNO_SHA256 = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
@@ -26,25 +26,7 @@ RUNTIME_DLLS = (
 )
 
 
-def download(url, digest, destination):
-    if not destination.exists():
-        partial = destination.with_suffix(".partial")
-        with (
-            urllib.request.urlopen(url, timeout=30) as source,
-            partial.open("wb") as output,
-        ):
-            shutil.copyfileobj(source, output)
-        with partial.open("rb") as source:
-            if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-                partial.unlink()
-                raise SystemExit(f"Download checksum mismatch: {url}")
-        partial.replace(destination)
-    with destination.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != digest:
-            raise SystemExit(f"Cached download changed; remove {destination} and retry")
-
-
-def windows_path(path, env):
+def windows_path(path: Path, env: dict[str, str]) -> str:
     if os.name == "nt":
         return str(path)
     return subprocess.check_output(
@@ -52,9 +34,9 @@ def windows_path(path, env):
     ).strip()
 
 
-def compiler(work, env):
+def compiler(work: Path, env: dict[str, str]) -> list[str]:
     if os.name == "nt":
-        candidates = [shutil.which("ISCC")]
+        candidates: list[str | Path | None] = [shutil.which("ISCC")]
         for variable in ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]:
             base = Path(env.get(variable, "."))
             if variable == "LOCALAPPDATA":
@@ -88,7 +70,7 @@ def compiler(work, env):
     return ["wine", str(executable)]
 
 
-def runtime(work):
+def runtime(work: Path) -> Path:
     if os.name == "nt":
         root = Path(os.environ.get("VCToolsRedistDir", "."))
         for folder in sorted(root.glob("x64/Microsoft.VC*.CRT"), reverse=True):
@@ -120,7 +102,9 @@ def runtime(work):
     return output
 
 
-def prepare_payload(root, source, destination, crt=None):
+def prepare_payload(
+    root: Path, source: Path, destination: Path, crt: Path | None = None
+) -> None:
     if not (source / "poibox.exe").is_file():
         raise SystemExit("Build dist/windows/poibox.exe before creating the installer")
     destination.mkdir()
@@ -147,15 +131,12 @@ def prepare_payload(root, source, destination, crt=None):
         )
 
 
-def main():
-    root = Path(__file__).resolve().parents[2]
+def build() -> None:
     work = root / "target/windows-installer"
     work.mkdir(parents=True, exist_ok=True)
+    lower_priority()
     env = os.environ.copy()
     if os.name != "nt":
-        priority = os.getpriority(os.PRIO_PROCESS, 0)
-        if priority < 10:
-            os.nice(10 - priority)
         env.update(
             WINEPREFIX=str(work / "wineprefix"),
             WINEDEBUG="-all",
@@ -170,16 +151,14 @@ def main():
         if (source / "onnxruntime_providers_webgpu.dll").is_file()
         else None
     )
-    version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"][
-        "version"
-    ]
+    app_version = version()
     with tempfile.TemporaryDirectory(prefix="poibox setup ", dir=work) as directory:
         payload = Path(directory) / "payload"
         prepare_payload(root, source, payload, crt)
         subprocess.run(
             command
             + [
-                f"/DAppVersion={version}",
+                f"/DAppVersion={app_version}",
                 f"/DPayloadDir={windows_path(payload, env)}",
                 f"/DOutputDir={windows_path(source, env)}",
                 windows_path(root / "packaging/windows/poibox.iss", env),
@@ -187,8 +166,6 @@ def main():
             env=env,
             check=True,
         )
-    print(f"Installer ready: {source / f'poibox-{version}-windows-x64-setup.exe'}")
-
-
-if __name__ == "__main__":
-    main()
+    logger.info(
+        f"Installer ready: {source / f'poibox-{app_version}-windows-x64-setup.exe'}"
+    )
