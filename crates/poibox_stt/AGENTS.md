@@ -18,6 +18,11 @@ Audio capture and speech recognition with sherpa-onnx.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
+- The capture downmix also measures the mono peak, before gain and gating,
+  in the same sample pass. One relaxed atomic maximum per capture buffer
+  publishes positive float bits. `Listener::take_input_level()` consumes the
+  held peak with an atomic swap, preserving brief peaks between UI reads.
+  There is no meter thread, extra audio allocation/pass, or capture mutex.
 - Device lists put the system default first: PipeWire otherwise lists a
   playback monitor before the recording device.
   `captures_from_pipewire_default` is

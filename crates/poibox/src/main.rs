@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod config;
 mod inference;
@@ -44,6 +44,8 @@ struct App {
 	wait_for_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
 	input_gain: Arc<Mutex<InputGain>>,
+	input_level_db: f32,
+	level_updated: Instant,
 	paths: Paths,
 	installer: Installer,
 	/// The downloads window is showing.
@@ -71,6 +73,8 @@ impl Default for App {
 				db: config.input_gain_db,
 				automatic: config.auto_input_gain,
 			})),
+			input_level_db: f32::NEG_INFINITY,
+			level_updated: Instant::now(),
 			config,
 			saved,
 			chatbox: Arc::default(),
@@ -128,6 +132,20 @@ impl App {
 		}
 		if let Some(e) = self.listener.as_ref().and_then(poibox_stt::Listener::error) {
 			(self.listener, self.error) = (None, e);
+		}
+		if let Some(listener) = &self.listener {
+			let now = Instant::now();
+			if now.duration_since(self.level_updated) >= Duration::from_millis(100) {
+				let peak = listener.take_input_level();
+				self.input_level_db = if peak > 0.0 {
+					20.0 * peak.log10()
+				} else {
+					f32::NEG_INFINITY
+				};
+				self.level_updated = now;
+			}
+		} else {
+			self.input_level_db = f32::NEG_INFINITY;
 		}
 	}
 
@@ -444,6 +462,54 @@ impl App {
 				});
 			});
 			ui.add_space(4.0);
+			let db = if self.listener.is_some() {
+				self.input_level_db
+			} else {
+				f32::NEG_INFINITY
+			};
+			let text = if self.listener.is_none() {
+				"Inactive".into()
+			} else if db.is_finite() {
+				format!("{db:.0} dBFS")
+			} else {
+				"Silence".into()
+			};
+			let color = if db >= -1.0 {
+				RED
+			} else if db >= -6.0 {
+				PEACH
+			} else {
+				GREEN
+			};
+			ui.horizontal(|ui| {
+				ui.label("Device input level");
+				ui.weak(text);
+			});
+			let progress = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+			let (rect, response) =
+				ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+			response.widget_info(|| {
+				let mut info = egui::WidgetInfo::labeled(
+					egui::Role::ProgressIndicator,
+					ui.is_enabled(),
+					"Device input level",
+				);
+				info.value = Some(f64::from(progress) * 100.0);
+				info
+			});
+			if ui.is_rect_visible(rect) {
+				ui.painter()
+					.rect_filled(rect, 3, ui.visuals().extreme_bg_color);
+				if progress > 0.0 {
+					// Clip the rounded track so the moving edge stays flat and zero stays empty.
+					let mut fill = rect;
+					fill.max.x = rect.min.x + rect.width() * progress;
+					ui.painter()
+						.with_clip_rect(fill)
+						.rect_filled(rect, 3, color);
+				}
+			}
+			response.on_hover_text("Recording device peak before input gain and recording activation. 0 dBFS is the maximum digital level.");
 			ui.checkbox(&mut self.config.auto_input_gain, "Automatic input gain")
 				.on_hover_text(
 					"Continuously adjusts the recording level. Overrides manual input gain.",

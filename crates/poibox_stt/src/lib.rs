@@ -5,7 +5,7 @@ mod gain;
 pub use gain::InputGain;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use anyhow::{Context, anyhow};
@@ -55,9 +55,15 @@ pub struct Listener {
 	_stream: cpal::Stream,
 	running: Arc<AtomicBool>,
 	error: Arc<Mutex<Option<String>>>,
+	input_peak: Arc<AtomicU32>,
 }
 
 impl Listener {
+	/// Device peak before gain/gating, in 0..=1, since the previous read.
+	pub fn take_input_level(&self) -> f32 {
+		f32::from_bits(self.input_peak.swap(0, Ordering::Relaxed))
+	}
+
 	/// The recording device stream's error, if it failed (e.g. the recording device was unplugged).
 	pub fn error(&self) -> Option<String> {
 		self.error.lock().unwrap().clone()
@@ -115,11 +121,12 @@ pub fn start(
 	};
 	let (tx, rx) = mpsc::channel::<Vec<f32>>();
 	let error = Arc::new(Mutex::new(None));
+	let input_peak = Arc::new(AtomicU32::new(0));
 
 	let stream = match supported.sample_format() {
-		SampleFormat::F32 => build::<f32>(&device, &config, tx, error.clone())?,
-		SampleFormat::I16 => build::<i16>(&device, &config, tx, error.clone())?,
-		SampleFormat::U16 => build::<u16>(&device, &config, tx, error.clone())?,
+		SampleFormat::F32 => build::<f32>(&device, &config, tx, error.clone(), input_peak.clone())?,
+		SampleFormat::I16 => build::<i16>(&device, &config, tx, error.clone(), input_peak.clone())?,
+		SampleFormat::U16 => build::<u16>(&device, &config, tx, error.clone(), input_peak.clone())?,
 		other => return Err(anyhow!("unsupported sample format {other}")),
 	};
 	stream.play()?;
@@ -162,6 +169,7 @@ pub fn start(
 		_stream: stream,
 		running,
 		error,
+		input_peak,
 	})
 }
 
@@ -315,6 +323,7 @@ fn build<T>(
 	config: &cpal::StreamConfig,
 	tx: mpsc::Sender<Vec<f32>>,
 	error: Arc<Mutex<Option<String>>>,
+	input_peak: Arc<AtomicU32>,
 ) -> anyhow::Result<cpal::Stream>
 where
 	T: SizedSample,
@@ -325,12 +334,9 @@ where
 		*config,
 		move |data: &[T], _| {
 			// Downmix to mono; resampling to 16 kHz happens on the transcription thread.
-			let mono = data
-				.chunks(channels)
-				.map(|frame| {
-					frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32
-				})
-				.collect();
+			let (mono, peak) = downmix(data, channels);
+			// Positive float bits sort numerically. Publish once per buffer, without locks.
+			input_peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
 			let _ = tx.send(mono);
 		},
 		move |e| {
@@ -343,6 +349,39 @@ where
 		},
 		None,
 	)?)
+}
+
+fn downmix<T>(data: &[T], channels: usize) -> (Vec<f32>, f32)
+where
+	T: SizedSample,
+	f32: FromSample<T>,
+{
+	let mut peak = 0.0_f32;
+	let mono = data
+		.chunks(channels)
+		.map(|frame| {
+			let sample = frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
+			peak = peak.max(sample.abs());
+			sample
+		})
+		.collect();
+	(mono, peak.min(1.0))
+}
+
+#[test]
+fn input_meter_preserves_audio_and_holds_peaks_between_reads() {
+	let peak = AtomicU32::new(0);
+	let (mono, level) = downmix(&[0.25_f32, 0.75, -1.0, -0.5], 2);
+	assert_eq!(mono, [0.5, -0.75]);
+	assert_eq!(level, 0.75);
+	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
+	let (mono, level) = downmix(&[8192_i16, -8192], 1);
+	assert_eq!(mono, [0.25, -0.25]);
+	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
+	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.75);
+	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.0);
+	assert_eq!(downmix(&[f32::NAN, f32::INFINITY], 1).1, 1.0);
+	assert_eq!(downmix(&[] as &[f32], 1).1, 0.0);
 }
 
 fn recognizer(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizer> {
@@ -441,14 +480,26 @@ fn captures_from_pipewire_default() {
 	assert_eq!(supported.sample_format(), SampleFormat::F32);
 	let (tx, rx) = mpsc::channel();
 	let error = Arc::new(Mutex::new(None));
-	let stream = build::<f32>(&device, &supported.config(), tx, error.clone()).unwrap();
+	let input_peak = Arc::new(AtomicU32::new(0));
+	let stream = build::<f32>(
+		&device,
+		&supported.config(),
+		tx,
+		error.clone(),
+		input_peak.clone(),
+	)
+	.unwrap();
 	stream.play().unwrap();
-	assert!(
-		!rx.recv_timeout(std::time::Duration::from_secs(5))
-			.unwrap()
-			.is_empty()
-	);
+	let captured = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+	assert!(!captured.is_empty());
 	assert!(error.lock().unwrap().is_none());
+	let level = f32::from_bits(input_peak.load(Ordering::Relaxed));
+	let expected = captured
+		.iter()
+		.fold(0.0_f32, |peak, s| peak.max(s.abs()))
+		.min(1.0);
+	assert!((0.0..=1.0).contains(&level));
+	assert!(level >= expected);
 }
 
 /// Needs the models and bundled Parakeet test wav in the data folder;

@@ -28,6 +28,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   `auto_input_gain` (default false). `sync()` mirrors both into one shared
   `InputGain` mutex, read on the recognition worker, so adjustments work live.
   Automatic mode replaces manual gain; the saved manual value is retained.
+- Device input level shows raw capture peaks before gain/gating, with a
+  -60..0 dBFS bar and warnings at -6/-1 dBFS. `poll()` consumes the listener's
+  atomic peak at most every 100 ms using the existing active repaint schedule.
+  The capture meter remains live during recognition; stopping clears it.
 - `gpu_acceleration` defaults to false and is locked while listening. The
   `gpu` Cargo feature selects shared sherpa libraries; `inference.rs` initializes
   the WebGPU plugin and passes `webgpu` to STT, VAD and TTS. Initialization

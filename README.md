@@ -69,6 +69,8 @@ from the `poibox` folder.
    Both settings can change while listening and are remembered. Automatic gain
    overrides the manual setting; 0 dB with automatic gain off preserves the
    original recording level. These controls affect poibox's speech recognition.
+   **Device input level** shows the incoming peak level before gain while
+   listening. Its color indicates when the input approaches the digital limit.
    The indicator above the preview shows **Listening** when speech is detected,
    **Processing** with the current loading, transcription or voice synthesis
    stage, and **Waiting** with the reason when idle or recording is inactive.
