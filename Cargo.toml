@@ -10,6 +10,7 @@ license-file = "LICENSE.md"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
 bzip2 = "0.6.1"
 cpal = { version = "0.18.2", features = ["pipewire"] }
 dirs = "7.0.0"
@@ -20,6 +21,7 @@ half = "2.7.1"
 libloading = "0.8.9"
 onnx-rs = "0.1.3"
 openvr = "0.9.0"
+openvr_sys = "2.1.4"
 serde = { version = "1.0.229", features = ["derive"] }
 sherpa-onnx = { version = "2.0.1", default-features = false }
 sha2 = "0.11.1"

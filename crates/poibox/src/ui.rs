@@ -49,6 +49,21 @@ impl App {
 					{
 						self.navigate(Page::Downloads);
 					}
+					if self.hand.panel().ready() {
+						if self.hand.panel().visible() {
+							badge(ui, "SteamVR panel active", GREEN);
+							if ui.small_button("Close poibox").clicked() {
+								self.quit_requested = true;
+							}
+						} else if ui.small_button("Open in SteamVR").clicked() {
+							self.hand.panel().show();
+						}
+					} else if self.config.steamvr_panel
+						&& self.hand.connected()
+						&& ui.small_button("Panel settings").clicked()
+					{
+						self.navigate(Page::Recording);
+					}
 				});
 			});
 		egui::CentralPanel::default()
@@ -335,6 +350,44 @@ impl App {
 			self.recording_card(ui);
 			self.activation_card(ui);
 		}
+		self.panel_card(ui);
+	}
+
+	fn panel_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::RectangleGoggles, "SteamVR dashboard", |ui| {
+			ui.checkbox(&mut self.config.steamvr_panel, "Enable dashboard panel");
+			ui.label(
+				RichText::new(
+					"Use the same controls from the poibox tab in SteamVR. The desktop window can be minimized.",
+				)
+				.small()
+				.weak(),
+			);
+			if self.config.steamvr_panel {
+				if let Some(error) = self.hand.panel().error() {
+					ui.add(egui::Label::new(RichText::new(error).small().color(PEACH)).wrap());
+				} else if self.hand.panel().ready() {
+					if ui.button("Open in SteamVR").clicked() {
+						self.hand.panel().show();
+					}
+				} else {
+					ui.label(
+						RichText::new(
+							"Waiting for SteamVR. poibox does not start it automatically.",
+						)
+						.small()
+						.weak(),
+					);
+				}
+			}
+			if ui
+				.small_button("Close poibox")
+				.on_hover_text("Stop listening and close poibox, including its SteamVR panel.")
+				.clicked()
+			{
+				self.quit_requested = true;
+			}
+		});
 	}
 
 	fn refresh_devices(&mut self) {
@@ -646,6 +699,7 @@ impl App {
 				self.sync();
 			}
 		});
+
 		let required = self.required_parts();
 		let ready = required
 			.iter()

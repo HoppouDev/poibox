@@ -118,6 +118,23 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
 
 Settings are remembered between runs.
 
+## SteamVR dashboard
+
+With SteamVR running, open its dashboard and select the **poibox** tab.
+You can also select **Open in SteamVR** in the desktop window. Use the
+controller pointer and trigger to select controls, and controller scrolling
+to reach longer settings pages. The panel shares the desktop window’s
+settings, session controls and live preview, and works while that window is
+minimized. Panel rendering follows SteamVR’s vsync while visible, without a
+fixed fps cap.
+
+**Recording → SteamVR dashboard → Enable dashboard panel** is on by default.
+Disable it to remove the tab while retaining controller proximity recording.
+Closing poibox removes its panel; **Close poibox** also exits the desktop app.
+SteamVR must already be running; poibox does not start it. The dashboard
+requires a working Vulkan driver on Windows and Linux, independently of the
+speech processing mode.
+
 ## Optional GPU acceleration
 
 **GPU acceleration** under **Downloads → Processing** is off by default. It uses

@@ -4,9 +4,31 @@ Detects a hand held next to the head with SteamVR (OpenVR, as a background
 app, so it never starts SteamVR itself). Building needs CMake.
 
 - `HandNearHead::spawn(distance_m, left)` starts a thread that retries
-  `openvr::init` every 3 s until SteamVR runs, then polls poses every 50 ms.
+  `openvr::init` every 3 s until SteamVR runs, then polls poses every 50 ms
+  while the panel is hidden.
   `connected()`, `near()`, `set_distance()` and `set_left()` are lock-free.
 - Distance is between the HMD and the left/right controller role, in the
   standing universe. `HYSTERESIS` (10 cm) stops flicker at the edge.
 - Reconnects when SteamVR sends Quit, or when the headset pose stays invalid
   for `DEAD_AFTER` (10 s) because SteamVR died without one.
+- `panel.rs` owns a dashboard overlay and thumbnail on the existing OpenVR
+  worker. The function table is loaded with the exact `openvr_sys` version;
+  handles are destroyed before the context. The key is `poibox.dashboard`,
+  so only one instance can own the panel. `HandNearHead::stop()` joins the
+  worker, releasing the dashboard on normal app shutdown.
+- `Panel` exchanges a latest-only RGBA frame and bounded input events with
+  the UI. Visible panels use `IVROverlay::WaitFrameSync` for the runtime’s
+  vsync cadence, without an additional timer or fixed fps cap. A 100 ms
+  timeout bounds shutdown if frame signals stop. Hidden panels retain the
+  50 ms idle poll. SteamVR mouse scale matches the 1024×864 texture in pixels;
+  events become normalized top-left coordinates before leaving this crate.
+  `texture.rs` uploads changed frames to a persistent Vulkan image on its own
+  device/queue; CPU readback comes from the UI renderer. Raw image replacement
+  flickers during hover, so only the static thumbnail uses SetOverlayRaw.
+  Required Vulkan extensions and the physical device come from SteamVR.
+  A fence covers uploads and OpenVR copies; this queue is never shared with
+  desktop rendering. Graphics resources outlive OpenVR shutdown, including
+  when the panel is disabled or SteamVR reconnects.
+- Ignored `creates_and_destroys_native_dashboard_panel` needs running SteamVR
+  and no other poibox instance. It checks registration, pixel mouse scale,
+  persistent image updates and cleanup.

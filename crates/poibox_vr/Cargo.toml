@@ -6,5 +6,8 @@ rust-version.workspace = true
 license-file.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+ash.workspace = true
 openvr.workspace = true
+openvr_sys.workspace = true
 tracing.workspace = true

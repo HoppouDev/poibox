@@ -95,3 +95,19 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - UI terminology uses Recording device and Playback device. The Linux virtual
   input is named `poibox Recording Device`; its underlying node name is unchanged.
   Saved setting keys remain unchanged when labels or prompts are revised.
+- `dashboard.rs` renders shared views in a separate egui context on a dedicated
+  worker into a fixed 1024×864 WGPU texture. `Desktop` shares `App` behind a
+  mutex; UI and config mutations stay serialized. Desktop vsync and minimized
+  window throttling do not pace the panel. Its worker wakes from OpenVR’s
+  `WaitFrameSync` signal, with coalesced frame requests and no fixed fps cap.
+  Hidden panels do not render. Readback is asynchronous with one reusable
+  buffer and one pending frame. VR input allows 24 points of click movement
+  to tolerate trigger-induced laser jitter; desktop mouse tolerances stay
+  unchanged. Pointer cancellation on hiding releases drags
+  without clicking controls. Desktop updates remain at 100 ms while selected.
+  `Desktop::drop` stops and joins rendering before shared `App` teardown.
+- `steamvr_panel` defaults to true. The Recording dashboard card controls
+  registration; footer controls open the panel or exit the app. Settings save
+  waits for both desktop and controller drags. `App::drop` stops and joins the
+  OpenVR worker before dropping the renderer. The panel uses the same workers,
+  settings and preview; changing pages in either view changes both.

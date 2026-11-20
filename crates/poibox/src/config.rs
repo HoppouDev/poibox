@@ -20,6 +20,8 @@ pub struct Config {
 	pub wait_for_sentence: bool,
 	/// Use the GPU for speech recognition, voice detection and synthesis.
 	pub gpu_acceleration: bool,
+	/// Offer poibox as an interactive SteamVR dashboard tab when SteamVR is running.
+	pub steamvr_panel: bool,
 	/// Unicode font used for chatbox text and the transcript preview.
 	pub font: Font,
 	/// Only listen while the chosen hand is next to the head.
@@ -47,6 +49,7 @@ impl Default for Config {
 			chatbox: true,
 			wait_for_sentence: true,
 			gpu_acceleration: false,
+			steamvr_panel: true,
 			font: Font::default(),
 			hand_to_talk: true,
 			left_hand: false,
@@ -105,6 +108,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		chatbox: false,
 		wait_for_sentence: false,
 		gpu_acceleration: true,
+		steamvr_panel: false,
 		font: Font::Default,
 		hand_to_talk: false,
 		left_hand: true,
@@ -116,7 +120,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
-	assert!(text.lines().count() == 14, "{text}");
+	assert!(text.lines().count() == 15, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.input_gain_db, 0.0);
@@ -125,6 +129,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);
 	assert!(!partial.gpu_acceleration);
+	assert!(partial.steamvr_panel);
 	assert!(!partial.voice_to_vrchat);
 	assert!(!partial.monitor_voice);
 	let old: Config = toml::from_str(&text.replace("wait_for_sentence = false\n", "")).unwrap();

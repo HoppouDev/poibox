@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 mod config;
+mod dashboard;
 mod inference;
 mod preview;
 mod theme;
@@ -56,6 +57,8 @@ struct App {
 	paths: Paths,
 	installer: Installer,
 	page: Page,
+	panel_renderer: Option<dashboard::Renderer>,
+	quit_requested: bool,
 }
 
 impl Default for App {
@@ -94,7 +97,10 @@ impl Default for App {
 			paths,
 			installer,
 			page: Page::Live,
+			panel_renderer: None,
+			quit_requested: false,
 		};
+		app.hand.panel().set_enabled(app.config.steamvr_panel);
 		if !app.ready() {
 			app.page = Page::Downloads;
 		}
@@ -271,6 +277,7 @@ impl App {
 
 	/// Pushes UI settings to the background threads that read them live.
 	fn sync(&mut self) {
+		self.hand.panel().set_enabled(self.config.steamvr_panel);
 		if !self.config.speak || !self.config.voice_to_vrchat {
 			self.vrchat_output.lock().unwrap().take();
 		}
@@ -305,6 +312,7 @@ fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
 impl Drop for App {
 	/// Catches a change made in the last frame, such as closing mid-drag.
 	fn drop(&mut self) {
+		self.hand.stop();
 		if self.config != self.saved {
 			self.config.save();
 		}
@@ -316,16 +324,28 @@ impl eframe::App for App {
 		self.poll();
 		self.render(ui);
 		self.sync();
+		if self.quit_requested {
+			ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+		}
+		if self.hand.panel().visible() {
+			ui.ctx()
+				.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+		}
 		// Keep the hand status current; fast only while it gates speech.
-		let refresh = if self.running() || self.installer.busy() {
-			100
+		let refresh = if self.running() || self.installer.busy() || self.hand.panel().visible() {
+			Duration::from_millis(100)
 		} else {
-			1000
+			Duration::from_secs(1)
 		};
-		ui.ctx()
-			.request_repaint_after(Duration::from_millis(refresh));
+		ui.ctx().request_repaint_after(refresh);
 		// Wait for drags to finish so a slider doesn't write the file every frame.
-		if self.config != self.saved && !ui.input(|i| i.pointer.any_down()) {
+		if self.config != self.saved
+			&& !ui.input(|i| i.pointer.any_down())
+			&& !self
+				.panel_renderer
+				.as_ref()
+				.is_some_and(dashboard::Renderer::pointer_down)
+		{
 			self.config.save();
 			self.saved = self.config.clone();
 		}
@@ -370,7 +390,13 @@ fn main() -> eframe::Result {
 		Box::new(|cc| {
 			egui_extras::install_image_loaders(&cc.egui_ctx);
 			theme::apply(&cc.egui_ctx);
-			Ok(Box::new(App::default()))
+			Ok(Box::new(dashboard::Desktop::new(App::default(), cc)))
 		}),
 	)
+}
+
+#[test]
+fn app_state_can_be_shared_with_the_dashboard_worker() {
+	fn assert_send<T: Send>() {}
+	assert_send::<App>();
 }

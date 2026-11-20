@@ -1,6 +1,8 @@
 //! Detects a hand held next to the head, using SteamVR tracking.
 
+use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -8,6 +10,10 @@ use openvr::system::Event;
 use openvr::{
 	ApplicationType, TrackedControllerRole, TrackingUniverseOrigin, tracked_device_index,
 };
+
+mod panel;
+mod texture;
+pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, PanelEvent};
 
 /// How much further out than the trigger distance (metres) the hand must move
 /// to count as away again, so the state doesn't flicker at the edge.
@@ -25,6 +31,9 @@ pub struct HandNearHead {
 	distance: AtomicU32,
 	/// Watch the left hand instead of the right.
 	left: AtomicBool,
+	running: AtomicBool,
+	worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+	panel: Panel,
 }
 
 impl HandNearHead {
@@ -36,23 +45,45 @@ impl HandNearHead {
 			near: AtomicBool::new(false),
 			distance: AtomicU32::new(distance.to_bits()),
 			left: AtomicBool::new(left),
+			running: AtomicBool::new(true),
+			worker: Mutex::new(None),
+			panel: Panel::default(),
 		});
 		let watcher = state.clone();
-		std::thread::spawn(move || {
-			loop {
+		let worker = std::thread::spawn(move || {
+			while watcher.running.load(Ordering::Relaxed) {
+				// Vulkan resources must outlive OpenVR shutdown, including on reconnect.
+				let graphics = RefCell::new(None);
 				// SAFETY: only this thread uses OpenVR, and the context is dropped before re-init.
 				match unsafe { openvr::init(ApplicationType::Background) } {
 					Ok(context) => {
-						watch(&context, &watcher);
+						watch(&context, &watcher, &graphics);
 						watcher.connected.store(false, Ordering::Relaxed);
 						watcher.near.store(false, Ordering::Relaxed);
 					}
 					Err(e) => tracing::debug!("SteamVR not available: {e}"),
 				}
-				std::thread::sleep(Duration::from_secs(3));
+				watcher.panel.disconnected();
+				if watcher.running.load(Ordering::Relaxed) {
+					std::thread::park_timeout(Duration::from_secs(3));
+				}
 			}
 		});
+		*state.worker.lock().unwrap() = Some(worker);
 		state
+	}
+
+	pub fn panel(&self) -> &Panel {
+		&self.panel
+	}
+
+	/// Release dashboard resources and the single OpenVR context before GUI shutdown.
+	pub fn stop(&self) {
+		self.running.store(false, Ordering::Relaxed);
+		if let Some(worker) = self.worker.lock().unwrap().take() {
+			worker.thread().unpark();
+			let _ = worker.join();
+		}
 	}
 
 	pub fn connected(&self) -> bool {
@@ -78,7 +109,11 @@ impl HandNearHead {
 
 /// Polls poses until SteamVR quits, stops tracking the headset for
 /// [`DEAD_AFTER`], or the system interface is unavailable.
-fn watch(context: &openvr::Context, state: &HandNearHead) {
+fn watch(
+	context: &openvr::Context,
+	state: &HandNearHead,
+	graphics: &RefCell<Option<texture::Texture>>,
+) {
 	let Ok(system) = context.system() else {
 		return;
 	};
@@ -86,7 +121,27 @@ fn watch(context: &openvr::Context, state: &HandNearHead) {
 	tracing::info!("connected to SteamVR");
 	let mut near = false;
 	let mut head_seen = Instant::now();
-	loop {
+	let mut panel = None;
+	let mut panel_retry = Instant::now() - Duration::from_secs(3);
+	while state.running.load(Ordering::Relaxed) {
+		if !state.panel.enabled() {
+			panel.take();
+			state.panel.disconnected();
+		} else if panel.is_none() && panel_retry.elapsed() >= Duration::from_secs(3) {
+			panel_retry = Instant::now();
+			match panel::NativePanel::new(context, &state.panel, graphics) {
+				Ok(created) => panel = Some(created),
+				Err(error) => state.panel.failed(&error),
+			}
+		}
+		if let Some(active) = &mut panel
+			&& let Err(error) = active.tick(&state.panel)
+		{
+			state.panel.failed(&error);
+			panel.take();
+			state.panel.disconnected();
+			panel_retry = Instant::now();
+		}
 		while let Some((info, _)) =
 			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
 		{
@@ -120,7 +175,9 @@ fn watch(context: &openvr::Context, state: &HandNearHead) {
 			_ => false,
 		};
 		state.near.store(near, Ordering::Relaxed);
-		std::thread::sleep(Duration::from_millis(50));
+		if !state.panel.visible() {
+			std::thread::park_timeout(Duration::from_millis(50));
+		}
 	}
 }
 
