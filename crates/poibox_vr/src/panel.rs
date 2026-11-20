@@ -326,7 +326,8 @@ impl Drop for NativePanel<'_> {
 }
 
 fn translate(event: sys::VREvent_t) -> Option<PanelEvent> {
-	match event.eventType {
+	let kind = event.eventType as sys::EVREventType;
+	match kind {
 		sys::EVREventType_VREvent_MouseMove
 		| sys::EVREventType_VREvent_MouseButtonDown
 		| sys::EVREventType_VREvent_MouseButtonUp => {
@@ -339,14 +340,14 @@ fn translate(event: sys::VREvent_t) -> Option<PanelEvent> {
 				(mouse.x / PANEL_WIDTH as f32).clamp(0.0, 1.0),
 				1.0 - (mouse.y / PANEL_HEIGHT as f32).clamp(0.0, 1.0),
 			);
-			if event.eventType == sys::EVREventType_VREvent_MouseMove {
+			if kind == sys::EVREventType_VREvent_MouseMove {
 				Some(PanelEvent::Move { x, y })
 			} else {
 				Some(PanelEvent::Button {
 					x,
 					y,
 					button: mouse.button,
-					pressed: event.eventType == sys::EVREventType_VREvent_MouseButtonDown,
+					pressed: kind == sys::EVREventType_VREvent_MouseButtonDown,
 				})
 			}
 		}
@@ -471,7 +472,7 @@ fn panel_buffers_are_bounded_and_validate_pixels() {
 #[test]
 fn controller_events_use_top_left_coordinates() {
 	let event = sys::VREvent_t {
-		eventType: sys::EVREventType_VREvent_MouseButtonDown,
+		eventType: sys::EVREventType_VREvent_MouseButtonDown as _,
 		data: sys::VREvent_Data_t {
 			mouse: sys::VREvent_Mouse_t {
 				x: PANEL_WIDTH as f32 * 0.25,

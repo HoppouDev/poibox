@@ -44,3 +44,6 @@ app, so it never starts SteamVR itself). Building needs CMake.
   registration is created without an explicit UI request.
 - `quit_requested()` records SteamVR’s Quit event for the panel-only lifecycle;
   normal desktop mode keeps its original reconnect behavior.
+- Bindgen makes `EVREventType` signed with MSVC but unsigned on Linux, while
+  `VREvent_t::eventType` stays `u32`. Normalize it to the generated enum type
+  before matching/comparing constants; test fixtures cast back to the field.
