@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=poibox
+Comment=Speech recognition and voice output for VRChat
+Exec=poibox
+Icon=io.github.HoppouDev.poibox
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=VRChat;SteamVR;speech;transcription;
+StartupWMClass=poibox

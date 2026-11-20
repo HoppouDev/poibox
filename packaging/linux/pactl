@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+prefix=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -x "$prefix/lib/ld-linux-x86-64.so.2" ]; then
+    exec "$prefix/lib/ld-linux-x86-64.so.2" --library-path "$prefix/lib" "$prefix/libexec/pactl" "$@"
+fi
+exec "$prefix/libexec/pactl" "$@"

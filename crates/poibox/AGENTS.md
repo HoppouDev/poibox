@@ -73,6 +73,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   additional meter polling threads are used. Footer/navigation stay fixed.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
+  Source-tree statistics are debug-only; shipped packages never scan the
+  development checkout path baked in at compile time.
 - `theme.rs`: Catppuccin Mocha with a mauve accent, set by hand because
   catppuccin-egui stops at egui 0.33. Use its colour constants, not new ones.
   It also embeds IBM Plex Sans and Mono from `assets/fonts` (SIL OFL; keep
@@ -122,5 +124,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   `steamvr.vrmanifest`; registration state comes from SteamVR, not settings.
   Startup registration uses an absolute executable path and must be refreshed
   after moving it. Desktop UI remains the default when no flag is passed.
+- Linux package launchers can set `POIBOX_LAUNCHER` to a persistent host-visible
+  path for SteamVR startup. AppImage uses the outer image (or its extracted
+  launcher), since `current_exe()` otherwise points into the temporary image
+  or to its bundled loader. Native launches keep `current_exe()` as the fallback.
 - Headless clipboard output uses arboard, retained after copying to preserve
   clipboard ownership. Its errors are logged; no window is created for it.

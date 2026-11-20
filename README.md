@@ -54,6 +54,70 @@ eSpeak NG comes from your system packages. Downloads are saved under
 `$XDG_DATA_HOME/poibox` (normally `~/.local/share/poibox`), and settings under
 `$XDG_CONFIG_HOME/poibox` (normally `~/.config/poibox`).
 
+## Build all platforms
+
+From an x64 Linux host with the Linux, Windows cross-build and packaging
+requirements below installed:
+
+```sh
+python3 scripts/build-all.py        # CPU apps and all packages
+python3 scripts/build-all.py --gpu  # GPU-capable apps and all packages
+```
+
+This builds the Linux app, AppImage and Flatpak, then the Windows app and
+Inno Setup installer. Shipping files go to `dist/linux` and `dist/windows`.
+It runs at below-normal priority with two compilation jobs by default;
+use `--jobs N` to change that. Steps run in dependency order and stop on the
+first error, so packaging never continues after a failed app build.
+
+## Linux AppImage and Flatpak
+
+Build the Linux shipping files first with `python3 scripts/build-gpu.py`, then:
+
+```sh
+python3 packaging/linux/appimage/build.py
+python3 packaging/linux/flatpak/build.py
+```
+
+The helpers use Python 3.12 or newer, `ldd`, `ldconfig`, the installed audio
+libraries, `pactl` and eSpeak NG data. AppImage packaging downloads pinned
+AppImage tools and needs `desktop-file-validate` (`desktop-file-utils`).
+Flatpak packaging needs `flatpak`; it does not need an SDK or flatpak-builder.
+Builds run at below-normal priority, with two AppImage compression workers.
+
+Outputs are `dist/linux/poibox-<version>-x86_64.AppImage` and
+`dist/linux/poibox-<version>-x86_64.flatpak`. Both include the speech runtime,
+eSpeak NG data, audio client libraries and their dependencies. Models are
+downloaded on first use. Rebuild packages after rebuilding the app, since
+the Linux build helper refreshes `dist/linux`.
+
+Run the AppImage directly:
+
+```sh
+chmod +x dist/linux/poibox-*-x86_64.AppImage
+./dist/linux/poibox-*-x86_64.AppImage
+```
+
+It includes a matching glibc/loader. A desktop session, functioning graphics
+drivers and PipeWire (or ALSA) are still required. If FUSE is unavailable,
+add `--appimage-extract-and-run`. Keep the AppImage at a stable location when
+registering SteamVR startup; moving it requires re-registration.
+
+Install and run the Flatpak for your user:
+
+```sh
+flatpak install --user dist/linux/poibox-*-x86_64.flatpak
+flatpak run io.github.HoppouDev.poibox
+```
+
+It uses the Freedesktop 26.08 runtime from Flathub. Settings and models live
+under `~/.var/app/io.github.HoppouDev.poibox/{config,data}/poibox`, separately
+from native installations. Recording, speech synthesis, GPU acceleration,
+VRChat OSC and direct audio output are available in the desktop sandbox.
+SteamVR 2.18.4 rejects sandboxed client process IDs, so the first Flatpak
+launch disables hand-to-talk and the VR panel. Use AppImage/native for SteamVR
+integration. Existing Flatpak settings are preserved.
+
 ## Build Windows on Linux
 
 Use an x64 Linux host with Rust, Python 3.12 or newer, Git, Clang/libclang,
@@ -97,6 +161,36 @@ on Windows; the target PC also needs the
 [current x64 Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe)
 for the WebGPU plugin. Python and the Linux build tools are not needed on
 the Windows PC. Models and voice components still install through the app.
+
+## Windows installer
+
+After building the Windows app, create its installer:
+
+```sh
+python3 packaging/windows/build.py
+```
+
+On Linux, install Wine and `cabextract` first. The helper downloads a
+hash-verified Inno Setup 7 compiler into `target/windows-installer`, using a
+private Wine environment. It uses a desktop session; headless builders can
+run it under `xvfb-run`. On Windows, install
+[Inno Setup 7](https://jrsoftware.org/inno-setup/downloads) and run the helper
+with `python` in a Visual Studio developer terminal.
+
+The result is `dist/windows/poibox-<version>-windows-x64-setup.exe`. It packages
+the current CPU or GPU build in `dist/windows`; GPU installers include the
+Visual C++ runtime beside the app, with no system-wide prerequisite installer.
+
+Setup and the uninstaller use a dark theme. Installation is for the current
+user, under `%LOCALAPPDATA%\Programs\poibox`, without administrator rights.
+It adds a Start menu shortcut and a Windows Installed apps / Programs entry
+with an automatically calculated installed size. This includes the shipped
+app files; later model downloads are stored separately.
+
+Uninstall from Windows Installed apps / Programs. Models and settings are
+preserved. If you registered SteamVR startup, unregister it in poibox before
+uninstalling. Rebuilding the Windows app refreshes `dist/windows`, so create
+the installer again after each build.
 
 ## First start
 

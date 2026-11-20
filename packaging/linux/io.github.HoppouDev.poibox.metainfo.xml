@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.HoppouDev.poibox</id>
+  <name>poibox</name>
+  <summary>Speech recognition and voice output for VRChat</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Convert speech into VRChat chatbox messages with optional local speech synthesis.</p>
+    <p>Includes selectable text styles, recording gain controls and a SteamVR dashboard panel.</p>
+  </description>
+  <launchable type="desktop-id">io.github.HoppouDev.poibox.desktop</launchable>
+  <url type="homepage">https://github.com/HoppouDev/poibox</url>
+  <url type="bugtracker">https://github.com/HoppouDev/poibox/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

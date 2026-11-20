@@ -324,9 +324,14 @@ impl App {
 				.ok_or_else(|| anyhow::anyhow!("No configuration directory available"))?
 				.join("poibox")
 				.join("steamvr.vrmanifest");
-			self.hand
-				.startup()
-				.set_enabled(enabled, manifest, std::env::current_exe()?);
+			self.hand.startup().set_enabled(
+				enabled,
+				manifest,
+				std::env::var_os("POIBOX_LAUNCHER")
+					.map(std::path::PathBuf::from)
+					.map(Ok)
+					.unwrap_or_else(std::env::current_exe)?,
+			);
 			Ok(())
 		})();
 		if let Err(error) = result {
@@ -393,20 +398,22 @@ fn main() -> eframe::Result {
 			.map_err(|error| eframe::Error::AppCreation(error.into()));
 	}
 
-	// shortcut: counts the source tree baked in at compile time, so it reports 0 on machines without the repo.
-	let mut languages = tokei::Languages::new();
-	languages.get_statistics(
-		&[concat!(env!("CARGO_MANIFEST_DIR"), "/../..")],
-		&["target", "*.lock"],
-		&tokei::Config::default(),
-	);
-	let total = languages.total();
-	tracing::info!(
-		code = total.code,
-		comments = total.comments,
-		blanks = total.blanks,
-		"workspace lines"
-	);
+	#[cfg(debug_assertions)]
+	{
+		let mut languages = tokei::Languages::new();
+		languages.get_statistics(
+			&[concat!(env!("CARGO_MANIFEST_DIR"), "/../..")],
+			&["target", "*.lock"],
+			&tokei::Config::default(),
+		);
+		let total = languages.total();
+		tracing::info!(
+			code = total.code,
+			comments = total.comments,
+			blanks = total.blanks,
+			"workspace lines"
+		);
+	}
 
 	let options = eframe::NativeOptions {
 		viewport: egui::ViewportBuilder::default()

@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+prefix=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ESPEAK_DATA_PATH="$prefix/share/espeak-ng-data"
+export PIPEWIRE_CONFIG_DIR="$prefix/share/pipewire"
+export PIPEWIRE_MODULE_DIR="$prefix/lib/pipewire-0.3"
+export SPA_PLUGIN_DIR="$prefix/lib/spa-0.2"
+export PATH="$prefix/bin:$PATH"
+
+if [ "${FLATPAK_ID:-}" = "io.github.HoppouDev.poibox" ]; then
+    config="$XDG_CONFIG_HOME/poibox/config.toml"
+    if [ ! -f "$config" ]; then
+        mkdir -p "$(dirname -- "$config")"
+        # Native SteamVR currently rejects Flatpak's process ID namespace.
+        printf '%s\n' 'hand_to_talk = false' 'steamvr_panel = false' > "$config"
+    fi
+else
+    export POIBOX_LAUNCHER="${APPIMAGE:-$prefix/bin/poibox}"
+fi
+
+if [ -x "$prefix/lib/ld-linux-x86-64.so.2" ]; then
+    exec "$prefix/lib/ld-linux-x86-64.so.2" --library-path "$prefix/lib" "$prefix/libexec/poibox" "$@"
+fi
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$prefix/libexec/poibox" "$@"

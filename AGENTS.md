@@ -38,6 +38,16 @@ Each crate has its own notes:
   `dist/windows` through `scripts/distribution.py`. Only that platform folder
   is replaced after copies succeed, clearing stale GPU files on CPU builds.
   Cargo and native build caches remain in `target` (or `CARGO_TARGET_DIR`).
+- Windows installers are built by `packaging/windows/build.py`; packaging and
+  per-user installation rules are in [its notes](packaging/windows/AGENTS.md).
+- Linux AppImage and Flatpak helpers live under `packaging/linux/appimage`
+  and `packaging/linux/flatpak`; read [their notes](packaging/linux/AGENTS.md).
+- `scripts/build-all.py [--gpu] [--jobs N]` drives both x64 platforms from
+  Linux: native app, AppImage, Flatpak, Windows cross-build, then Inno Setup.
+  CPU is the default; GPU selects the existing shared-runtime helpers. Run
+  stages sequentially to avoid Cargo/cache races and dist replacement after
+  packaging. CPU staging honors `CARGO_TARGET_DIR`; inherited native-library
+  and target overrides are cleared. Stop at the first failed step.
 
 ## Conventions
 

@@ -1,0 +1,13 @@
+[Application]
+name=io.github.HoppouDev.poibox
+runtime=org.freedesktop.Platform/x86_64/26.08
+command=poibox
+
+[Context]
+shared=network;ipc;
+sockets=wayland;x11;pulseaudio;
+devices=dri;
+filesystems=xdg-run/pipewire-0;
+
+[System Bus Policy]
+org.freedesktop.RealtimeKit1=talk
