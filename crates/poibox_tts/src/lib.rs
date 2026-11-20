@@ -145,7 +145,7 @@ impl Voice {
 		let model = if provider.starts_with("cpu") {
 			file("model.int8.onnx").or_else(|_| file("model.onnx"))?
 		} else {
-			file("model.onnx")?
+			file("model.q8.onnx")?
 		};
 		let config = OfflineTtsConfig {
 			model: OfflineTtsModelConfig {

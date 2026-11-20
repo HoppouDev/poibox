@@ -335,10 +335,10 @@ where
 fn recognizer(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizer> {
 	let mut config = OfflineRecognizerConfig::default();
 	let model = &mut config.model_config;
-	let int8 = provider.split(':').next() == Some("cpu");
-	model.transducer.encoder = Some(model_file(dir, "encoder", int8)?);
-	model.transducer.decoder = Some(model_file(dir, "decoder", int8)?);
-	model.transducer.joiner = Some(model_file(dir, "joiner", int8)?);
+	let gpu = provider.split(':').next() != Some("cpu");
+	model.transducer.encoder = Some(model_file(dir, "encoder", gpu)?);
+	model.transducer.decoder = Some(model_file(dir, "decoder", gpu)?);
+	model.transducer.joiner = Some(model_file(dir, "joiner", gpu)?);
 	model.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
 	model.model_type = Some("nemo_transducer".into());
 	model.num_threads = 2;
@@ -367,8 +367,17 @@ fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 	VoiceActivityDetector::create(&config, 30.0).context("failed to load VAD model")
 }
 
-/// Finds `<prefix>*.onnx`, preferring INT8 for CPU and floating point for GPU.
-fn model_file(dir: &Path, prefix: &str, int8: bool) -> anyhow::Result<String> {
+/// GPU requires weight-only INT8; CPU prefers the upstream dynamic INT8 export.
+fn model_file(dir: &Path, prefix: &str, gpu: bool) -> anyhow::Result<String> {
+	if gpu {
+		let path = dir.join(format!("{prefix}.q8.onnx"));
+		anyhow::ensure!(
+			path.is_file(),
+			"{} not found; prepare GPU models in Downloads",
+			path.display()
+		);
+		return Ok(path.to_string_lossy().into_owned());
+	}
 	let mut files: Vec<_> = std::fs::read_dir(dir)
 		.with_context(|| format!("model directory {} not readable", dir.display()))?
 		.filter_map(|e| e.ok().map(|e| e.path()))
@@ -378,11 +387,33 @@ fn model_file(dir: &Path, prefix: &str, int8: bool) -> anyhow::Result<String> {
 				.is_some_and(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
 		})
 		.collect();
-	files.sort_by_key(|p| p.to_string_lossy().ends_with(".int8.onnx") != int8);
+	files.sort_by_key(|p| !p.to_string_lossy().ends_with(".int8.onnx"));
 	files
 		.first()
 		.map(|p| p.to_string_lossy().into_owned())
 		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
+}
+
+#[test]
+fn requires_weight_only_int8_for_gpu() {
+	let dir = std::env::temp_dir().join(format!("poibox-stt-model-files-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).unwrap();
+	for name in ["encoder.fp16.onnx", "encoder.int8.onnx"] {
+		std::fs::write(dir.join(name), "").unwrap();
+	}
+	assert!(model_file(&dir, "encoder", true).is_err());
+	std::fs::write(dir.join("encoder.q8.onnx"), "").unwrap();
+	assert!(
+		model_file(&dir, "encoder", true)
+			.unwrap()
+			.ends_with("encoder.q8.onnx")
+	);
+	assert!(
+		model_file(&dir, "encoder", false)
+			.unwrap()
+			.ends_with("encoder.int8.onnx")
+	);
+	std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

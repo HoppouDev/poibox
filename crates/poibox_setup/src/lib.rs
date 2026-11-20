@@ -1,5 +1,7 @@
 //! Downloads the models and eSpeak NG that poibox needs into its data directory.
 
+mod quantize;
+
 use std::fs;
 use std::io::Read;
 #[cfg(windows)]
@@ -111,6 +113,16 @@ impl Part {
 
 	pub fn installed(self, paths: &Paths) -> bool {
 		match self {
+			Part::Speech if paths.gpu => {
+				["encoder", "decoder", "joiner"]
+					.iter()
+					.all(|prefix| paths.speech().join(format!("{prefix}.q8.onnx")).is_file())
+					&& paths.speech().join("tokens.txt").is_file()
+			}
+			Part::Voice if paths.gpu => {
+				paths.voice().join("model.q8.onnx").is_file()
+					&& paths.voice().join("voices.bin").is_file()
+			}
 			Part::Speech => paths.speech().join("tokens.txt").is_file(),
 			Part::Vad => paths.data.join("models/silero_vad.onnx").is_file(),
 			Part::Voice => paths.voice().join("voices.bin").is_file(),
@@ -160,11 +172,32 @@ impl Part {
 			}
 			bail!("Install the espeak-ng package with your package manager, then try again");
 		}
+		// Reuse full-precision downloads from older GPU builds, including interrupted conversions.
+		let metadata_present = match self {
+			Part::Speech => paths.speech().join("tokens.txt").is_file(),
+			Part::Voice => paths.voice().join("voices.bin").is_file(),
+			_ => false,
+		};
+		if paths.gpu
+			&& metadata_present
+			&& self
+				.gpu_sources(paths)
+				.iter()
+				.all(|(source, _)| source.is_file())
+		{
+			return self.prepare_gpu(paths);
+		}
 		let models = paths.data.join("models");
 		let body = download(&self.url(paths), self.sha256(paths), progress)?;
 		match self {
-			Part::Speech if paths.gpu => unpack(body, &models, PARAKEET_GPU),
-			Part::Voice if paths.gpu => unpack(body, &models, KOKORO_GPU),
+			Part::Speech if paths.gpu => {
+				unpack(body, &models, PARAKEET_GPU)?;
+				self.prepare_gpu(paths)
+			}
+			Part::Voice if paths.gpu => {
+				unpack(body, &models, KOKORO_GPU)?;
+				self.prepare_gpu(paths)
+			}
 			Part::Speech => unpack(body, &models, PARAKEET),
 			Part::Voice => unpack(body, &models, KOKORO),
 			Part::Vad => {
@@ -180,6 +213,34 @@ impl Part {
 			#[cfg(target_os = "linux")]
 			Part::Espeak => unreachable!("system eSpeak NG is checked before downloading"),
 		}
+	}
+
+	fn gpu_sources(self, paths: &Paths) -> Vec<(PathBuf, PathBuf)> {
+		match self {
+			Part::Speech => ["encoder", "decoder", "joiner"]
+				.iter()
+				.map(|p| {
+					(
+						paths.speech().join(format!("{p}.fp16.onnx")),
+						paths.speech().join(format!("{p}.q8.onnx")),
+					)
+				})
+				.collect(),
+			Part::Voice => vec![(
+				paths.voice().join("model.onnx"),
+				paths.voice().join("model.q8.onnx"),
+			)],
+			_ => Vec::new(),
+		}
+	}
+
+	fn prepare_gpu(self, paths: &Paths) -> anyhow::Result<()> {
+		for (source, output) in self.gpu_sources(paths) {
+			if !output.is_file() {
+				quantize::write(&source, &output)?;
+			}
+		}
+		Ok(())
 	}
 }
 
@@ -417,6 +478,25 @@ fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[test]
+#[ignore = "needs downloaded GPU models; prepares their weight-only INT8 variants"]
+fn prepares_downloaded_gpu_models() {
+	let mut paths = Paths::new(data_dir().unwrap());
+	paths.gpu = true;
+	for part in [Part::Speech, Part::Voice] {
+		assert!(
+			part.gpu_sources(&paths)
+				.iter()
+				.all(|(source, _)| source.is_file())
+		);
+		part.install(&paths, &|_| {
+			panic!("existing GPU sources must not be downloaded again")
+		})
+		.unwrap();
+		assert!(part.installed(&paths));
+	}
+}
+
+#[test]
 fn gpu_model_downloads_are_separate_from_cpu_models() {
 	let mut paths = Paths::new(std::env::temp_dir().join(format!(
 		"poibox-model-selection-{}-{}",
@@ -442,6 +522,18 @@ fn gpu_model_downloads_are_separate_from_cpu_models() {
 	assert_eq!(Part::Voice.sha256(&paths).len(), 64);
 	let installer = Installer::new(&paths);
 	assert_eq!(installer.state(Part::Speech), State::Missing);
+	fs::create_dir_all(paths.speech()).unwrap();
+	fs::create_dir_all(paths.voice()).unwrap();
+	fs::write(paths.speech().join("tokens.txt"), "").unwrap();
+	fs::write(paths.voice().join("voices.bin"), "").unwrap();
+	assert!(!Part::Speech.installed(&paths));
+	assert!(!Part::Voice.installed(&paths));
+	for part in [Part::Speech, Part::Voice] {
+		for (_, output) in part.gpu_sources(&paths) {
+			fs::write(output, "").unwrap();
+		}
+		assert!(part.installed(&paths));
+	}
 	paths.gpu = false;
 	installer.refresh(&paths);
 	assert_eq!(installer.state(Part::Speech), State::Installed);

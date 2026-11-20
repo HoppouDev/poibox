@@ -11,7 +11,9 @@ Audio capture and speech recognition with sherpa-onnx.
   the app suppresses partial text. The bundled WAV test verifies those transitions.
 - Pipeline: cpal input, downmix to mono, `LinearResampler` to 16 kHz, Silero
   VAD, then Parakeet TDT 0.6B v2 (`nemo_transducer`, greedy). CPU prefers INT8;
-  GPU prefers floating-point models from the separate FP16 download.
+  GPU requires `encoder.q8.onnx`, `decoder.q8.onnx` and `joiner.q8.onnx`, prepared
+  from the separate FP16 download. Matrix weights use WebGPU-compatible INT8;
+  other operators retain their precision. There is no fallback to CPU INT8 files.
 - The selected inference provider is passed to both Parakeet and Silero VAD.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.

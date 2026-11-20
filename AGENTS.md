@@ -58,7 +58,11 @@ Each crate has its own notes:
 - WebGPU forces Kokoro's `/decoder/generator/ups.1/ConvTranspose` onto CPU;
   its stride-6 GPU kernel produces severely clipped audio on AMD. Other
   operations remain eligible for GPU. The ignored TTS comparison test checks
-  raw sample levels against the same model on CPU, before WAV clipping.
+  raw sample levels against the floating-point reference on CPU, before WAV clipping.
+- GPU Downloads converts constant MatMul/Gemm weights to block-32 INT8
+  `com.microsoft::MatMulNBits` locally, without Python. Other operators retain
+  their original precision/provider eligibility. CPU INT8 exports use dynamic
+  quantization operators unsupported by WebGPU and must not be used for GPU mode.
 - The helper lowers its own priority and uses two jobs by default. Sources
   and artifacts stay in gitignored `target/gpu-native`. For later GPU Cargo
   builds/tests, set `SHERPA_ONNX_LIB_DIR` to the absolute path of

@@ -107,9 +107,11 @@ Settings are remembered between runs.
 
 **GPU acceleration (all models)** under Output is off by default. It uses
 WebGPU: Vulkan on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
-Stop listening to change it. The downloads window installs separate FP16
-Parakeet and full-precision Kokoro models for GPU mode (about 1.5 GB);
-switching back reuses your CPU models. Unsupported operations may still run
+Stop listening to change it. Downloads prepares separate GPU models with
+8-bit matrix weights, keeping Parakeet and Kokoro accelerated. It downloads
+the original models (about 1.5 GB) and converts them locally once; existing
+GPU downloads are reused. Other operations retain their original precision.
+Switching back reuses your CPU models. Unsupported operations may still run
 on the CPU. One Kokoro upsampling operation also runs on the CPU to avoid
 distorted speech on AMD GPUs. Pronunciation and audio processing stay on the CPU.
 

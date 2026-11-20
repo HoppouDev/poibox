@@ -1,0 +1,411 @@
+//! Weight-only INT8 MatMulNBits: WebGPU cannot accelerate the CPU INT8 exports.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use anyhow::{Context, ensure};
+use half::f16;
+use onnx_rs::ast::*;
+
+const BLOCK: usize = 32;
+
+pub(super) fn write(input: &Path, output: &Path) -> anyhow::Result<()> {
+	let bytes = std::fs::read(input).with_context(|| format!("reading {}", input.display()))?;
+	let quantized = convert(&bytes).with_context(|| format!("quantizing {}", input.display()))?;
+	let partial = output.with_extension("onnx.partial");
+	std::fs::write(&partial, quantized)?;
+	std::fs::rename(partial, output)?;
+	Ok(())
+}
+
+struct Weight {
+	name: String,
+	scale_name: String,
+	data: Vec<u8>,
+	scales: Vec<u8>,
+	type_: DataType,
+	k: usize,
+	n: usize,
+}
+
+fn convert(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+	let mut model = onnx_rs::parse(bytes)?;
+	let graph = model.graph.as_mut().context("ONNX graph missing")?;
+	let tensors: HashMap<_, _> = graph.initializer.iter().map(|t| (t.name(), t)).collect();
+	let aliases: HashMap<_, _> = graph
+		.node
+		.iter()
+		.filter(|n| n.op_type == OpType::Identity && n.input.len() == 1 && n.output.len() == 1)
+		.map(|n| (n.output[0], n.input[0]))
+		.collect();
+	let mut weights = Vec::new();
+	let mut cache = HashMap::new();
+	let mut replacements = Vec::new();
+	for node in &graph.node {
+		let eligible = node.domain.is_empty()
+			&& match node.op_type {
+				OpType::MatMul => true,
+				OpType::Gemm => node.attribute.iter().all(|a| match a.name {
+					"transA" => a.i == 0,
+					"transB" => a.i == 0 || a.i == 1,
+					"alpha" | "beta" => a.f == 1.0,
+					_ => false,
+				}),
+				_ => false,
+			};
+		let mut name = node.input.get(1).copied().unwrap_or("");
+		for _ in 0..=aliases.len() {
+			let Some(&source) = aliases.get(name) else {
+				break;
+			};
+			name = source;
+		}
+		let tensor = tensors.get(name).filter(|t| {
+			eligible
+				&& t.dims().len() == 2
+				&& matches!(t.data_type(), DataType::Float | DataType::Float16)
+		});
+		let Some(tensor) = tensor else {
+			replacements.push(None);
+			continue;
+		};
+		let transposed = node.op_type == OpType::Gemm
+			&& node
+				.attribute
+				.iter()
+				.any(|a| a.name == "transB" && a.i == 1);
+		let index = if let Some(&index) = cache.get(&(name, transposed)) {
+			index
+		} else {
+			let weight = pack(tensor, transposed)?;
+			ensure!(
+				!tensors.contains_key(weight.name.as_str())
+					&& !tensors.contains_key(weight.scale_name.as_str()),
+				"quantized tensor name collision"
+			);
+			let index = weights.len();
+			weights.push(weight);
+			cache.insert((name, transposed), index);
+			index
+		};
+		replacements.push(Some(index));
+	}
+	for (node, replacement) in graph.node.iter_mut().zip(replacements) {
+		let Some(index) = replacement else { continue };
+		let weight = &weights[index];
+		let mut inputs = vec![node.input[0], &weight.name, &weight.scale_name];
+		if node.op_type == OpType::Gemm && node.input.len() > 2 && !node.input[2].is_empty() {
+			inputs.extend(["", "", node.input[2]]);
+		}
+		node.input = inputs;
+		node.op_type = OpType::Custom("MatMulNBits");
+		node.domain = "com.microsoft";
+		node.attribute = [
+			("K", weight.k as i64),
+			("N", weight.n as i64),
+			("bits", 8),
+			("block_size", BLOCK as i64),
+			("accuracy_level", 0),
+		]
+		.into_iter()
+		.map(|(name, i)| Attribute {
+			name,
+			i,
+			r#type: AttributeType::Int,
+			..Default::default()
+		})
+		.collect();
+	}
+	// Shared weights often have Identity aliases; remove unused aliases before their weights.
+	loop {
+		let mut used = HashSet::new();
+		used_inputs(graph, &mut used);
+		let previous = graph.node.len();
+		graph
+			.node
+			.retain(|n| n.op_type != OpType::Identity || n.output.iter().any(|o| used.contains(o)));
+		if graph.node.len() == previous {
+			break;
+		}
+	}
+	let mut used = HashSet::new();
+	used_inputs(graph, &mut used);
+	graph.initializer.retain(|t| used.contains(t.name()));
+	for w in &weights {
+		let blocks = w.k.div_ceil(BLOCK) as i64;
+		graph.initializer.push(TensorProto::from_raw(
+			&w.name,
+			vec![w.n as i64, blocks, BLOCK as i64],
+			DataType::Uint8,
+			&w.data,
+		));
+		graph.initializer.push(TensorProto::from_raw(
+			&w.scale_name,
+			vec![w.n as i64, blocks],
+			w.type_,
+			&w.scales,
+		));
+	}
+	if !weights.is_empty()
+		&& !model
+			.opset_import
+			.iter()
+			.any(|o| o.domain == "com.microsoft")
+	{
+		model.opset_import.push(OperatorSetId {
+			domain: "com.microsoft",
+			version: 1,
+		});
+	}
+	Ok(onnx_rs::encode(&model))
+}
+
+fn used_inputs<'a>(graph: &Graph<'a>, used: &mut HashSet<&'a str>) {
+	used.extend(graph.input.iter().chain(&graph.output).map(|v| v.name));
+	for node in &graph.node {
+		used.extend(node.input.iter().copied());
+		for attribute in &node.attribute {
+			for child in attribute.g.iter().map(|g| &**g).chain(&attribute.graphs) {
+				used_inputs(child, used);
+			}
+		}
+	}
+}
+
+fn pack(tensor: &TensorProto<'_>, transposed: bool) -> anyhow::Result<Weight> {
+	let rows = usize::try_from(tensor.dims()[0])?;
+	let cols = usize::try_from(tensor.dims()[1])?;
+	let count = rows
+		.checked_mul(cols)
+		.context("weight dimensions overflow")?;
+	ensure!(count > 0, "empty weight matrix");
+	let values = if tensor.data_type() == DataType::Float {
+		tensor
+			.as_f32()
+			.context("missing FP32 weights")?
+			.into_owned()
+	} else {
+		let raw = tensor.as_raw().context("missing FP16 weights")?;
+		let (halves, remainder) = raw.as_chunks::<2>();
+		ensure!(remainder.is_empty(), "truncated FP16 weights");
+		halves
+			.iter()
+			.map(|b| f16::from_le_bytes(*b).to_f32())
+			.collect()
+	};
+	ensure!(
+		values.len() == count && values.iter().all(|v| v.is_finite()),
+		"invalid weights in {}",
+		tensor.name()
+	);
+	let (k, n) = if transposed {
+		(cols, rows)
+	} else {
+		(rows, cols)
+	};
+	let blocks = k.div_ceil(BLOCK);
+	let mut data = vec![128; n * blocks * BLOCK];
+	let mut scales = Vec::new();
+	let at = |column: usize, row: usize| {
+		values[if transposed {
+			column * k + row
+		} else {
+			row * n + column
+		}]
+	};
+	for column in 0..n {
+		for block in 0..blocks {
+			let start = block * BLOCK;
+			let end = (start + BLOCK).min(k);
+			let maximum = (start..end)
+				.map(|r| at(column, r).abs())
+				.fold(0.0, f32::max);
+			let mut scale = (maximum / 127.0).max(f32::MIN_POSITIVE);
+			if tensor.data_type() == DataType::Float16 {
+				let half = f16::from_f32(scale.max(f16::MIN_POSITIVE.to_f32()));
+				scales.extend(half.to_le_bytes());
+				scale = half.to_f32();
+			} else {
+				scales.extend(scale.to_le_bytes());
+			}
+			for row in start..end {
+				data[(column * blocks + block) * BLOCK + row - start] =
+					((at(column, row) / scale).round().clamp(-127.0, 127.0) as i16 + 128) as u8;
+			}
+		}
+	}
+	let name = format!(
+		"{}.poibox_q8{}",
+		tensor.name(),
+		if transposed { "_T" } else { "" }
+	);
+	Ok(Weight {
+		scale_name: format!("{name}.scales"),
+		name,
+		data,
+		scales,
+		type_: tensor.data_type(),
+		k,
+		n,
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn packs_fp32_and_fp16_with_padding_and_zero_blocks() {
+		let values = vec![-1.0, 0.0, 0.5, 0.0, 1.0, 0.0];
+		let full = TensorProto::from_f32("W", vec![3, 2], values.clone());
+		let half_bytes: Vec<_> = values
+			.iter()
+			.flat_map(|v| f16::from_f32(*v).to_le_bytes())
+			.collect();
+		let half = TensorProto::from_raw("W", vec![3, 2], DataType::Float16, &half_bytes);
+		for tensor in [full, half] {
+			let w = pack(&tensor, false).unwrap();
+			assert_eq!((w.k, w.n), (3, 2));
+			assert_eq!(w.data.len(), 64);
+			assert_eq!(&w.data[..3], &[1, 192, 255]);
+			assert!(w.data[3..].iter().all(|v| *v == 128));
+		}
+		assert!(
+			pack(
+				&TensorProto::from_f32("bad", vec![1, 1], vec![f32::NAN]),
+				false
+			)
+			.is_err()
+		);
+	}
+
+	#[test]
+	fn reconstructs_multiple_blocks_in_both_matrix_layouts() {
+		for transposed in [false, true] {
+			let (k, n) = (35, 3);
+			let values: Vec<_> = (0..k * n).map(|i| (i as f32 - 40.0) / 13.0).collect();
+			let dims = if transposed {
+				vec![n as i64, k as i64]
+			} else {
+				vec![k as i64, n as i64]
+			};
+			let w = pack(
+				&TensorProto::from_f32("W", dims, values.clone()),
+				transposed,
+			)
+			.unwrap();
+			for column in 0..n {
+				for row in 0..k {
+					let block = column * 2 + row / BLOCK;
+					let scale =
+						f32::from_le_bytes(w.scales[block * 4..block * 4 + 4].try_into().unwrap());
+					let value = (w.data[block * BLOCK + row % BLOCK] as f32 - 128.0) * scale;
+					let original = values[if transposed {
+						column * k + row
+					} else {
+						row * n + column
+					}];
+					assert!((value - original).abs() <= scale * 0.501);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn retains_weights_captured_by_nested_graphs() {
+		let model = Model {
+			graph: Some(Graph {
+				node: vec![Node {
+					op_type: OpType::If,
+					attribute: vec![Attribute {
+						name: "then_branch",
+						r#type: AttributeType::Graph,
+						g: Some(Box::new(Graph {
+							node: vec![Node {
+								op_type: OpType::Identity,
+								input: vec!["W"],
+								output: vec!["Y"],
+								..Default::default()
+							}],
+							..Default::default()
+						})),
+						..Default::default()
+					}],
+					..Default::default()
+				}],
+				initializer: vec![TensorProto::from_f32("W", vec![1, 1], vec![1.0])],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let bytes = convert(&onnx_rs::encode(&model)).unwrap();
+		let result = onnx_rs::parse(&bytes).unwrap();
+		assert_eq!(result.graph.unwrap().initializer[0].name(), "W");
+	}
+
+	#[test]
+	fn converts_shared_aliases_and_transposed_gemm_preserving_bias_and_metadata() {
+		let graph = Graph {
+			node: vec![
+				Node {
+					op_type: OpType::Identity,
+					input: vec!["W"],
+					output: vec!["alias"],
+					..Default::default()
+				},
+				Node {
+					op_type: OpType::MatMul,
+					input: vec!["X", "alias"],
+					output: vec!["Y"],
+					..Default::default()
+				},
+				Node {
+					op_type: OpType::Gemm,
+					input: vec!["X", "W", "bias"],
+					output: vec!["Z"],
+					attribute: vec![Attribute {
+						name: "transB",
+						i: 1,
+						r#type: AttributeType::Int,
+						..Default::default()
+					}],
+					..Default::default()
+				},
+			],
+			initializer: vec![
+				TensorProto::from_f32("W", vec![2, 3], vec![-1.0, 0.0, 1.0, 2.0, 0.0, -2.0]),
+				TensorProto::from_f32("bias", vec![2], vec![0.1, 0.2]),
+			],
+			..Default::default()
+		};
+		let model = Model {
+			ir_version: 8,
+			graph: Some(graph),
+			metadata_props: vec![StringStringEntry {
+				key: "voice",
+				value: "kokoro",
+			}],
+			..Default::default()
+		};
+		let bytes = convert(&onnx_rs::encode(&model)).unwrap();
+		let result = onnx_rs::parse(&bytes).unwrap();
+		assert_eq!(result.metadata_props, model.metadata_props);
+		let graph = result.graph.unwrap();
+		assert_eq!(graph.node.len(), 2);
+		assert!(
+			graph
+				.node
+				.iter()
+				.all(|n| n.op_type.as_str() == "MatMulNBits")
+		);
+		assert_eq!(graph.node[1].input[5], "bias");
+		assert!(!graph.initializer.iter().any(|t| t.name() == "W"));
+		let transposed = graph
+			.initializer
+			.iter()
+			.find(|t| t.name() == "W.poibox_q8_T")
+			.unwrap();
+		assert_eq!(transposed.dims(), &[2, 1, 32]);
+		assert_eq!(&transposed.as_raw().unwrap()[..3], &[1, 128, 255]);
+	}
+}

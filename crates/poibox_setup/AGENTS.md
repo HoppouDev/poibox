@@ -11,6 +11,13 @@ Downloads what poibox needs into the data folder
   full-precision Kokoro directories, URLs, hashes and displayed sizes; CPU
   models remain installed. Silero and eSpeak are shared between both modes.
   The FP16 archive has no GitHub digest; its SHA-256 was measured locally.
+- GPU installation then writes atomic `*.q8.onnx` variants using `quantize.rs`:
+  constant MatMul/Gemm weights become block-32 weight-only INT8 MatMulNBits;
+  other operators retain their precision. Identity aliases are resolved and
+  unreferenced floating-point weights are pruned. Metadata is preserved.
+  Existing source downloads are converted without downloading again. Original
+  files stay available as references; GPU installation requires all Q8 outputs.
+  `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
 - `Installer::install_missing` runs on a background thread, one part at a
   time; the UI polls `states()`.
 - Every download is checked against a pinned SHA-256 (`Part::sha256`) before

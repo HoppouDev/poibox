@@ -3773,6 +3773,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "onnx-rs"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c58b8be01858279d241bc42779dd5c6a84a8825fcab6c83c03dcb3ca44ef323"
+
+[[package]]
 name = "openvr"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4240,7 +4246,9 @@ dependencies = [
  "anyhow",
  "bzip2 0.6.1",
  "dirs",
+ "half",
  "libloading",
+ "onnx-rs",
  "sha2",
  "tar",
  "tracing",

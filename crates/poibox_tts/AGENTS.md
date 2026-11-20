@@ -3,7 +3,8 @@
 Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
 
 - `Playback::start(model_dir, espeak_dir, device, monitor, provider, on_stage)`
-  loads Kokoro (INT8 on CPU, full precision on GPU) and opens the output streams;
+  loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
+  and opens the output streams;
   `say()` queues text for a worker thread.
   Dropping the `Playback` ends both.
 - `monitor` optionally opens a second output. One model generates each sentence
@@ -19,7 +20,8 @@ Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
 - The native WebGPU patch forces Kokoro's `/decoder/generator/ups.1/ConvTranspose`
   onto CPU: its stride-6 GPU kernel produces severely clipped noise on AMD.
   `gpu_speech_matches_cpu_levels` compares unclipped GPU and CPU output from
-  the same floating-point model; checking only audio length missed this bug.
+  the floating-point CPU reference and quantized GPU model; checking only audio
+  length missed this bug.
   It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
 - Voice `VOICE = 2` is `af_bella`. Pitch: generate at `1 / PITCH` speed, then
   resample as if the rate were `PITCH` times higher, so pace stays normal and
