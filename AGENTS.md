@@ -34,6 +34,10 @@ Each crate has its own notes:
   (`%LOCALAPPDATA%\poibox` or `$XDG_DATA_HOME/poibox`, defaulting to
   `~/.local/share/poibox`) by `poibox_setup`. Tests that need them are
   `#[ignore]`d: `cargo test --workspace -- --include-ignored`.
+- Build helpers package shipping files in gitignored `dist/linux` or
+  `dist/windows` through `scripts/distribution.py`. Only that platform folder
+  is replaced after copies succeed, clearing stale GPU files on CPU builds.
+  Cargo and native build caches remain in `target` (or `CARGO_TARGET_DIR`).
 
 ## Conventions
 
@@ -68,5 +72,28 @@ Each crate has its own notes:
   builds/tests, set `SHERPA_ONNX_LIB_DIR` to the absolute path of
   `target/gpu-native/webgpu-install/lib` and enable `poibox/gpu`.
 - The app's Linux GPU build adds `$ORIGIN` to its runtime search path. The
-  helper copies rebuilt native libraries beside the executable even when Cargo
-  considers the dependency up to date. Keep libraries and licenses together.
+  helper packages rebuilt native libraries beside the shipping executable even
+  when Cargo considers the dependency up to date. Keep licenses together too.
+
+## Windows cross-builds
+
+- `scripts/build-windows.py [--gpu]` targets `x86_64-pc-windows-msvc` from
+  Linux using cargo-xwin. Both variants default to two jobs and nice 10.
+  The CPU build clears inherited `SHERPA_ONNX_LIB_DIR` to avoid Linux libraries.
+- `scripts/windows_cross.py` reads cargo-xwin’s exported environment as data,
+  never shell code. `windows-toolchain.cmake` wraps its generated SDK toolchain
+  and forces Release `/MT` for OpenVR’s legacy CMake runtime policy. The
+  hyphenated `CMAKE_TOOLCHAIN_FILE_<target>` takes priority over cargo-xwin’s
+  underscored setting in cmake-rs. A content stamp invalidates only the Windows
+  OpenVR cache when toolchain files change, since cmake-rs does not track them.
+- The helper provides a local `PathCch.lib` import-library alias under
+  `target/windows-cross/lib`; OpenVR’s pragma casing differs from the SDK on
+  Linux. It adds that directory to `LIB`, leaving the SDK cache untouched.
+- GPU cross-builds reuse the pinned source/patch and Windows wheel from
+  `build-gpu.py --target x86_64-pc-windows-msvc`. Native builds/installations
+  live in `target/gpu-native/windows-x86_64`, separate from Linux GPU caches.
+  Final DLLs and WebGPU licenses are copied beside the Windows executable.
+  The plugin’s MSVC runtime imports require the x64 Visual C++ Redistributable.
+- `python3 -m unittest discover -s scripts -p 'test_*.py'` checks environment
+  decoding, toolchain-cache invalidation and shipping-folder replacement
+  without downloading or compiling.

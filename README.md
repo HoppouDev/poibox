@@ -54,6 +54,50 @@ eSpeak NG comes from your system packages. Downloads are saved under
 `$XDG_DATA_HOME/poibox` (normally `~/.local/share/poibox`), and settings under
 `$XDG_CONFIG_HOME/poibox` (normally `~/.config/poibox`).
 
+## Build Windows on Linux
+
+Use an x64 Linux host with Rust, Python 3.12 or newer, Git, Clang/libclang,
+LLVM (including LLD), CMake and Ninja. On Arch Linux:
+
+```sh
+sudo pacman -S --needed base-devel git clang llvm lld cmake ninja python
+```
+
+On Debian / Ubuntu:
+
+```sh
+sudo apt install build-essential git clang libclang-dev llvm lld cmake \
+  ninja-build python3
+```
+
+Install the cross-compilation tools once:
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+cargo install --locked cargo-xwin
+```
+
+Then, from the poibox folder:
+
+```sh
+python3 scripts/build-windows.py        # CPU build
+python3 scripts/build-windows.py --gpu  # Optional GPU acceleration
+```
+
+The helper runs at below-normal priority with two jobs; use `--jobs N` to
+change that. [cargo-xwin](https://github.com/rust-cross/cargo-xwin) downloads
+and caches the Microsoft CRT and Windows SDK on its first run. Wine is not
+needed to build.
+
+The shipping executable is `dist/windows/poibox.exe`. CPU and GPU builds
+refresh that folder; the last build replaces its contents. Build caches stay
+in `target` (or your `CARGO_TARGET_DIR`). For GPU builds, keep the generated
+DLLs and `WebGPU-*` license files beside it. GPU acceleration uses Direct3D 12
+on Windows; the target PC also needs the
+[current x64 Visual C++ Redistributable](https://aka.ms/vc14/vc_redist.x64.exe)
+for the WebGPU plugin. Python and the Linux build tools are not needed on
+the Windows PC. Models and voice components still install through the app.
+
 ## First start
 
 On first start, poibox opens **Downloads**. Choose CPU or GPU processing,
@@ -164,7 +208,8 @@ at below-normal priority with two jobs. Python is only needed for building.
 Linux needs a working Vulkan driver and loader; Windows needs a DirectX 12
 driver. See the [WebGPU runtime documentation](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html).
 
-Launch the executable at the location printed by the helper. Keep its shared
+Launch `dist/linux/poibox` or `dist/windows/poibox.exe`. Each build refreshes
+its platform's shipping folder; build caches stay in `target`. Keep its shared
 libraries or DLLs and accompanying licenses beside it. Select **GPU acceleration**,
 then install any missing models through Downloads.
 A normal `cargo run --release` builds the CPU version again. The GPU option

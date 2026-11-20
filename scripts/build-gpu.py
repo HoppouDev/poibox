@@ -13,6 +13,9 @@ import urllib.request
 from pathlib import Path
 from zipfile import ZipFile
 
+from distribution import package
+from windows_cross import configure_windows
+
 
 def download(url, digest, path):
     if not path.exists():
@@ -44,6 +47,11 @@ def unpack_source(archive, source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument(
+        "--target",
+        choices=["x86_64-pc-windows-msvc"],
+        help="Cross-compile Windows from Linux",
+    )
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -52,6 +60,10 @@ def main():
         "Windows",
     ) or platform.machine().lower() not in ("x86_64", "amd64"):
         parser.error("GPU builds currently support x64 Linux and Windows")
+    cross_windows = args.target is not None
+    if cross_windows and platform.system() != "Linux":
+        parser.error("--target is for Linux hosts; omit it for native builds")
+    windows = os.name == "nt" or cross_windows
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes
@@ -81,7 +93,7 @@ def main():
         source.exists()
         and subprocess.run(
             ["git", "apply", "--unidiff-zero", "--reverse", "--check", str(patch)],
-            check=True,
+            check=False,
             cwd=source,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -97,7 +109,7 @@ def main():
             ["git", "apply", "--unidiff-zero", str(patch)], cwd=source, check=True
         )
 
-    if os.name == "nt":
+    if windows:
         wheel_url = (
             "https://files.pythonhosted.org/packages/7e/36/"
             "9935a5b7851099da3da81d9e04f3021bcc61a5a1039e6c098cf08e5c6607/"
@@ -117,15 +129,27 @@ def main():
             "b6baa3e223d9a679023388b1179e5597b6bc0d282ba72f2afe38d46ef37deeb4"
         )
         gpu_libraries = ["libonnxruntime_providers_webgpu.so"]
-    wheel = work / ("webgpu-0.5.0-win.whl" if os.name == "nt" else "webgpu-0.5.0.whl")
+    wheel = work / ("webgpu-0.5.0-win.whl" if windows else "webgpu-0.5.0.whl")
     download(wheel_url, wheel_digest, wheel)
 
-    build = work / "build-webgpu"
-    install = work / "webgpu-install"
+    native = work / "windows-x86_64" if cross_windows else work
+    build = native / "build-webgpu"
+    install = native / "webgpu-install"
     env = os.environ.copy()
     # Use the pinned CPU runtime, independent of a system CUDA/ROCm installation.
     env.pop("SHERPA_ONNXRUNTIME_INCLUDE_DIR", None)
     env.pop("SHERPA_ONNXRUNTIME_LIB_DIR", None)
+    toolchain = configure_windows(root, env) if cross_windows else None
+    cross_flags = []
+    if cross_windows:
+        cross_flags = [
+            "-G",
+            "Ninja",
+            f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
+            "-DCMAKE_VS_PLATFORM_NAME=x64",
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+        ]
+
     subprocess.run(
         [
             "cmake",
@@ -134,6 +158,7 @@ def main():
             "-B",
             str(build),
             *(["-A", "x64"] if os.name == "nt" else []),
+            *cross_flags,
             "-DCMAKE_BUILD_TYPE=Release",
             f"-DCMAKE_INSTALL_PREFIX={install}",
             "-DBUILD_SHARED_LIBS=ON",
@@ -157,44 +182,55 @@ def main():
             "--parallel",
             str(args.jobs),
         ],
+        env=env,
         check=True,
     )
     subprocess.run(
-        ["cmake", "--install", str(build), "--config", "Release"], check=True
+        ["cmake", "--install", str(build), "--config", "Release"],
+        env=env,
+        check=True,
     )
     lib = install / "lib"
-    if os.name == "nt":
+    if windows:
         for dll in (install / "bin").glob("*.dll"):
             shutil.copy2(dll, lib / dll.name)
-    with ZipFile(wheel) as package:
+    with ZipFile(wheel) as contents:
         for library in gpu_libraries:
             (lib / library).write_bytes(
-                package.read(f"onnxruntime_ep_webgpu/{library}")
+                contents.read(f"onnxruntime_ep_webgpu/{library}")
             )
         for name in ["LICENSE", "ThirdPartyNotices.txt"]:
             (lib / f"WebGPU-{name}").write_bytes(
-                package.read(f"onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/{name}")
+                contents.read(f"onnxruntime_ep_webgpu-0.5.0.dist-info/licenses/{name}")
             )
     env["SHERPA_ONNX_LIB_DIR"] = str(lib)
     env["CARGO_BUILD_JOBS"] = str(args.jobs)
     subprocess.run(
-        ["cargo", "build", "--release", "-p", "poibox", "--features", "gpu"],
+        [
+            "cargo",
+            *(["xwin"] if cross_windows else []),
+            "build",
+            "--release",
+            "-p",
+            "poibox",
+            "--features",
+            "gpu",
+            *(["--target", args.target] if cross_windows else []),
+        ],
         cwd=root,
         env=env,
         check=True,
     )
-    # Cargo doesn't notice changes to prebuilt native libraries at the same path.
-    output = root / "target" / "release"
-    for library in lib.iterdir():
-        if library.is_file() and (
-            ".so" in library.name
-            or library.suffix == ".dll"
-            or library.name.startswith("WebGPU-")
-        ):
-            shutil.copy2(library, output / library.name)
-    print(
-        f"GPU build ready: {output / ('poibox.exe' if os.name == 'nt' else 'poibox')}"
+    target_dir = Path(env.get("CARGO_TARGET_DIR", root / "target"))
+    if not target_dir.is_absolute():
+        target_dir = root / target_dir
+    cargo_output = (
+        target_dir / args.target / "release"
+        if cross_windows
+        else target_dir / "release"
     )
+    executable = package(root, cargo_output, "windows" if windows else "linux", lib)
+    print(f"GPU build ready: {executable}")
     print(f"Native libraries: {lib}")
 
 

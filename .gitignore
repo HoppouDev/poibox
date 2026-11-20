@@ -1,2 +1,6 @@
 /target
+/dist/
 /models
+
+__pycache__/
+*.py[cod]
