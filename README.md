@@ -64,6 +64,11 @@ from the `poibox` folder.
 
 1. In VRChat, turn on OSC (Action Menu → Options → OSC).
 2. Select a recording device, then select **Start listening** to begin.
+   Under **Recording device**, adjust **Input gain** (-20 to +30 dB), or enable
+   **Automatic input gain** to maintain a consistent recording level.
+   Both settings can change while listening and are remembered. Automatic gain
+   overrides the manual setting; 0 dB with automatic gain off preserves the
+   original recording level. These controls affect poibox's speech recognition.
    The indicator above the preview shows **Listening** when speech is detected,
    **Processing** with the current loading, transcription or voice synthesis
    stage, and **Waiting** with the reason when idle or recording is inactive.

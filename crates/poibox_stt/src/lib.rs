@@ -1,6 +1,9 @@
 //! Audio capture and speech recognition: Silero VAD splits speech into
 //! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
 
+mod gain;
+pub use gain::InputGain;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -75,6 +78,7 @@ impl Drop for Listener {
 /// silence while `open()` is false, which also ends the current sentence.
 /// `on_activity` reports loading stages, detected speech and transcription,
 /// including partials that the caller may choose not to display.
+/// `gain()` supplies live manual/automatic gain settings, applied after resampling.
 ///
 /// Loading the models takes seconds, so call this off the UI thread.
 pub fn start(
@@ -82,6 +86,7 @@ pub fn start(
 	model_dir: &Path,
 	provider: &str,
 	open: impl Fn() -> bool + Send + 'static,
+	gain: impl Fn() -> InputGain + Send + 'static,
 	mut on_text: impl FnMut(String, bool) + Send + 'static,
 	on_activity: impl Fn(Activity) + Send + 'static,
 ) -> anyhow::Result<Listener> {
@@ -123,14 +128,22 @@ pub fn start(
 	let still_running = running.clone();
 	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
+		let mut processor = gain::GainProcessor::default();
 		let chunks = rx.into_iter().map(|mut c| {
-			if !open() {
+			let active = open();
+			if !active {
 				c.fill(0.0);
 			}
-			match &resampler {
+			let mut c = match &resampler {
 				Some(r) => r.resample(&c, false),
 				None => c,
+			};
+			if active {
+				processor.process(&mut c, gain());
+			} else {
+				processor.pause();
 			}
+			c
 		});
 		transcribe(
 			&recognizer,
@@ -447,33 +460,58 @@ fn transcribes_test_wav() {
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = !provider.starts_with("cpu");
 	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
-	let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
 	let wav = paths.speech().join("test_wavs/0.wav");
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
 	assert_eq!(wave.sample_rate(), RATE);
-	// 100 ms chunks plus trailing silence, as a recording device would deliver.
-	let chunk = RATE as usize / 10;
-	let mut chunks: Vec<_> = wave.samples().chunks(chunk).map(<[f32]>::to_vec).collect();
-	chunks.extend(std::iter::repeat_n(vec![0.0; chunk], 20));
-	let mut heard = Vec::new();
-	let activity = std::cell::RefCell::new(Vec::new());
-	transcribe(
-		&recognizer,
-		&vad,
-		chunks,
-		|text, is_final| heard.push((text, is_final)),
-		|next| activity.borrow_mut().push(next),
-	);
-	let activity = activity.into_inner();
-	assert_eq!(activity.first(), Some(&Activity::Waiting));
-	assert!(activity.contains(&Activity::Listening));
-	assert!(activity.contains(&Activity::Processing("Generating interim transcription")));
-	assert!(activity.contains(&Activity::Processing("Generating final transcription")));
-	assert_eq!(activity.last(), Some(&Activity::Waiting));
-	let (last, is_final) = heard.last().unwrap();
-	assert!(
-		*is_final && last.to_lowercase().contains("old portrait"),
-		"heard {heard:?}"
-	);
-	assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
+	for settings in [
+		InputGain::default(),
+		InputGain {
+			db: 20.0,
+			automatic: false,
+		},
+		InputGain {
+			automatic: true,
+			..Default::default()
+		},
+	] {
+		let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+		// 100 ms chunks plus trailing silence, as a recording device would deliver.
+		let chunk = RATE as usize / 10;
+		let scale = if settings.automatic || settings.db != 0.0 {
+			0.1
+		} else {
+			1.0
+		};
+		let mut processor = gain::GainProcessor::default();
+		let mut chunks: Vec<Vec<f32>> = wave
+			.samples()
+			.chunks(chunk)
+			.map(|samples| samples.iter().map(|s| s * scale).collect())
+			.collect();
+		chunks.extend(std::iter::repeat_n(vec![0.0; chunk], 20));
+		for samples in &mut chunks {
+			processor.process(samples, settings);
+		}
+		let mut heard = Vec::new();
+		let activity = std::cell::RefCell::new(Vec::new());
+		transcribe(
+			&recognizer,
+			&vad,
+			chunks,
+			|text, is_final| heard.push((text, is_final)),
+			|next| activity.borrow_mut().push(next),
+		);
+		let activity = activity.into_inner();
+		assert_eq!(activity.first(), Some(&Activity::Waiting));
+		assert!(activity.contains(&Activity::Listening));
+		assert!(activity.contains(&Activity::Processing("Generating interim transcription")));
+		assert!(activity.contains(&Activity::Processing("Generating final transcription")));
+		assert_eq!(activity.last(), Some(&Activity::Waiting));
+		let (last, is_final) = heard.last().unwrap();
+		assert!(
+			*is_final && last.to_lowercase().contains("old portrait"),
+			"gain {settings:?}: heard {heard:?}"
+		);
+		assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
+	}
 }

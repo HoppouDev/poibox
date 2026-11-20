@@ -24,6 +24,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Settings the listener thread reads while running (push to talk, chatbox on,
   wait for sentence, hand, distance) are mirrored into atomics by `sync()` every
   frame. Devices, models and speaking are locked while running.
+- Recording controls include `input_gain_db` (-20 to +30 dB, default 0) and
+  `auto_input_gain` (default false). `sync()` mirrors both into one shared
+  `InputGain` mutex, read on the recognition worker, so adjustments work live.
+  Automatic mode replaces manual gain; the saved manual value is retained.
 - `gpu_acceleration` defaults to false and is locked while listening. The
   `gpu` Cargo feature selects shared sherpa libraries; `inference.rs` initializes
   the WebGPU plugin and passes `webgpu` to STT, VAD and TTS. Initialization

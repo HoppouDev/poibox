@@ -14,7 +14,7 @@ use eframe::egui::{self, Color32, RichText};
 use egui_lucide::Lucide;
 use poibox_fancify::Font;
 use poibox_setup::{Installer, Part, Paths, State};
-use poibox_stt::Activity;
+use poibox_stt::{Activity, InputGain};
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::prelude::*;
@@ -43,6 +43,7 @@ struct App {
 	send_chatbox: Arc<AtomicBool>,
 	wait_for_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
+	input_gain: Arc<Mutex<InputGain>>,
 	paths: Paths,
 	installer: Installer,
 	/// The downloads window is showing.
@@ -66,6 +67,10 @@ impl Default for App {
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
 			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
 			font: Arc::new(Mutex::new(config.font)),
+			input_gain: Arc::new(Mutex::new(InputGain {
+				db: config.input_gain_db,
+				automatic: config.auto_input_gain,
+			})),
 			config,
 			saved,
 			chatbox: Arc::default(),
@@ -130,6 +135,7 @@ impl App {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
+		let input_gain = self.input_gain.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -192,6 +198,7 @@ impl App {
 					&model_dir,
 					provider,
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
+					move || *input_gain.lock().unwrap(),
 					move |text, is_final| {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;
@@ -435,6 +442,16 @@ impl App {
 						&shown,
 					);
 				});
+			});
+			ui.add_space(4.0);
+			ui.checkbox(&mut self.config.auto_input_gain, "Automatic input gain")
+				.on_hover_text(
+					"Continuously adjusts the recording level. Overrides manual input gain.",
+				);
+			ui.add_enabled_ui(!self.config.auto_input_gain, |ui| {
+				ui.add(egui::Slider::new(&mut self.config.input_gain_db, InputGain::MIN_DB..=InputGain::MAX_DB)
+					.text("Input gain").suffix(" dB").step_by(1.0))
+					.on_hover_text("Adjusts the recording level before speech detection and recognition. 0 dB leaves it unchanged.");
 			});
 		});
 	}
@@ -729,6 +746,10 @@ impl App {
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
+		*self.input_gain.lock().unwrap() = InputGain {
+			db: self.config.input_gain_db,
+			automatic: self.config.auto_input_gain,
+		};
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);
 	}

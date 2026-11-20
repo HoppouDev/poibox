@@ -2,8 +2,8 @@
 
 Audio capture and speech recognition with sherpa-onnx.
 
-- `start(device, model_dir, provider, open, on_text, on_activity)` returns a
-  `Listener`;
+- `start(device, model_dir, provider, open, gain, on_text, on_activity)`
+  returns a `Listener`;
   dropping it stops the stream and the worker thread. `on_text(text, is_final)`
   gets partials and finished sentences.
 - `on_activity(Activity)` reports model loading, recording device initialization,
@@ -27,6 +27,13 @@ Audio capture and speech recognition with sherpa-onnx.
 - `silero_vad.onnx` must sit next to the model directory.
 - `open()` false replaces audio with silence (push to talk), which also ends
   the current sentence.
+- `gain()` supplies live `InputGain` settings. `gain.rs` runs after resampling,
+  before VAD/recognition, on the worker rather than the capture callback. Manual
+  gain is bounded to -20..+30 dB. Automatic gain targets -20 dBFS RMS with 10 ms
+  windows, 30 ms reduction and 800 ms recovery, immediate peak protection and
+  a -60 dBFS measurement floor. Near silence and a closed gate hold learned
+  gain; mode changes reset it. It does not perform noise suppression.
+  The bundled WAV test also checks quiet input with manual and automatic gain.
 - `REPLACEMENTS` fixes mishearings of "Hoppou" (whole-word, ASCII
   case-insensitive). The base list comes from LolaBeta's
   `user_replacements.yaml` (MIT).
