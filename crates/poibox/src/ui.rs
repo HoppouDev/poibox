@@ -355,15 +355,26 @@ impl App {
 
 	fn panel_card(&mut self, ui: &mut egui::Ui) {
 		card(ui, Lucide::RectangleGoggles, "SteamVR dashboard", |ui| {
-			ui.checkbox(&mut self.config.steamvr_panel, "Enable dashboard panel");
-			ui.label(
-				RichText::new(
-					"Use the same controls from the poibox tab in SteamVR. The desktop window can be minimized.",
+			let mut enabled = self.panel_only || self.config.steamvr_panel;
+			if ui
+				.add_enabled(
+					!self.panel_only,
+					egui::Checkbox::new(&mut enabled, "Enable dashboard panel"),
 				)
+				.changed()
+			{
+				self.config.steamvr_panel = enabled;
+			}
+			ui.label(
+				RichText::new(if self.panel_only {
+					"Running in SteamVR without a desktop window."
+				} else {
+					"Use the same controls from the poibox tab in SteamVR. The desktop window can be minimized."
+				})
 				.small()
 				.weak(),
 			);
-			if self.config.steamvr_panel {
+			if enabled {
 				if let Some(error) = self.hand.panel().error() {
 					ui.add(egui::Label::new(RichText::new(error).small().color(PEACH)).wrap());
 				} else if self.hand.panel().ready() {
@@ -380,6 +391,46 @@ impl App {
 					);
 				}
 			}
+			ui.separator();
+			let startup = self.hand.startup().status();
+			ui.label(if startup.enabled {
+				"SteamVR startup is enabled."
+			} else if startup.registered {
+				"Registered; startup is disabled in SteamVR."
+			} else {
+				"Launch poibox automatically with SteamVR, without a desktop window."
+			});
+			ui.add_enabled_ui(startup.available && !startup.busy, |ui| {
+				ui.horizontal_wrapped(|ui| {
+					if ui
+						.add_enabled(
+							!startup.enabled,
+							egui::Button::new("Register for SteamVR startup"),
+						)
+						.clicked()
+					{
+						self.set_startup(true);
+					}
+					if ui
+						.add_enabled(
+							startup.registered,
+							egui::Button::new("Unregister startup app"),
+						)
+						.clicked()
+					{
+						self.set_startup(false);
+					}
+				});
+			});
+			if startup.busy {
+				ui.small("Updating SteamVR startup registration…");
+			} else if !startup.available {
+				ui.small("Start SteamVR to manage startup registration.");
+			}
+			if let Some(error) = startup.error {
+				ui.add(egui::Label::new(RichText::new(error).small().color(PEACH)).wrap());
+			}
+
 			if ui
 				.small_button("Close poibox")
 				.on_hover_text("Stop listening and close poibox, including its SteamVR panel.")

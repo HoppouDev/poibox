@@ -4204,6 +4204,7 @@ name = "poibox"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arboard",
  "dirs",
  "eframe",
  "egui-lucide",
@@ -4287,6 +4288,8 @@ dependencies = [
  "ash",
  "openvr",
  "openvr_sys",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 

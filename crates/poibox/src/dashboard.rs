@@ -37,9 +37,12 @@ impl Desktop {
 						if app.hand.panel().visible() {
 							app.poll();
 						}
-						if let Err(error) =
-							update(&mut app, &desktop, &graphics.device, &graphics.queue)
-						{
+						if let Err(error) = update(
+							&mut app,
+							&mut |text| desktop.copy_text(text),
+							&graphics.device,
+							&graphics.queue,
+						) {
 							app.error = format!("SteamVR panel: {error:#}");
 							app.panel_renderer = None;
 						}
@@ -84,6 +87,54 @@ impl Drop for Desktop {
 			let _ = worker.join();
 		}
 	}
+}
+
+pub(super) fn run_panel_only() -> anyhow::Result<()> {
+	let mut app = App::default();
+	app.panel_only = true;
+	app.sync();
+	let wake = std::thread::current();
+	app.hand.panel().set_repaint_callback(move || wake.unpark());
+	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+	let mut graphics = None;
+	let mut clipboard = None;
+	let mut copy_text = |text| {
+		let result = (|| -> Result<(), arboard::Error> {
+			if clipboard.is_none() {
+				clipboard = Some(arboard::Clipboard::new()?);
+			}
+			clipboard.as_mut().unwrap().set_text(text)
+		})();
+		if let Err(error) = result {
+			tracing::warn!("Cannot copy text: {error}");
+		}
+	};
+	while !app.quit_requested && !app.hand.quit_requested() {
+		app.poll();
+		if app.hand.panel().visible() && graphics.is_none() {
+			let instance =
+				wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+			let adapter = runtime.block_on(instance.request_adapter(&Default::default()))?;
+			graphics = Some(runtime.block_on(adapter.request_device(&Default::default()))?);
+		}
+		if let Some((device, queue)) = &graphics
+			&& let Err(error) = update(&mut app, &mut copy_text, device, queue)
+		{
+			app.error = format!("SteamVR panel: {error:#}");
+			app.panel_renderer = None;
+		}
+		app.sync();
+		app.save_when_idle(false);
+		if !app.quit_requested {
+			let interval = if app.running() || app.installer.busy() {
+				Duration::from_millis(100)
+			} else {
+				Duration::from_secs(1)
+			};
+			std::thread::park_timeout(interval);
+		}
+	}
+	Ok(())
 }
 
 fn panel_context() -> egui::Context {
@@ -351,7 +402,7 @@ impl Renderer {
 
 pub(super) fn update(
 	app: &mut App,
-	desktop: &egui::Context,
+	copy_text: &mut impl FnMut(String),
 	device: &wgpu::Device,
 	queue: &wgpu::Queue,
 ) -> anyhow::Result<()> {
@@ -392,7 +443,7 @@ pub(super) fn update(
 		let mut output = context.run_ui(input, |ui| app.render(ui));
 		for command in output.platform_output.commands.drain(..) {
 			if let egui::OutputCommand::CopyText(text) = command {
-				desktop.copy_text(text);
+				copy_text(text);
 			}
 		}
 		// shortcut: portable CPU readback; use native texture sharing if dashboard profiling warrants it.

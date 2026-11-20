@@ -245,14 +245,6 @@ impl<'a> NativePanel<'a> {
 	}
 
 	pub fn tick(&mut self, state: &Panel) -> anyhow::Result<()> {
-		if state.visible() {
-			// SAFETY: the worker owns this interface; timeout bounds shutdown when vsync stops.
-			let result = unsafe { self.api.WaitFrameSync.unwrap()(100) };
-			if result == sys::EVROverlayError_VROverlayError_TimedOut {
-				return Ok(());
-			}
-			check(result).context("Wait for SteamVR frame sync")?;
-		}
 		// SAFETY: only the tracking thread uses the table and both handles are live.
 		unsafe {
 			if state.open.swap(false, Ordering::Relaxed) {
@@ -269,9 +261,18 @@ impl<'a> NativePanel<'a> {
 				}
 			}
 			state.set_visible(
-				self.api.IsOverlayVisible.unwrap()(self.main)
+				self.api.IsDashboardVisible.unwrap()()
+					&& self.api.IsOverlayVisible.unwrap()(self.main)
 					&& self.api.IsActiveDashboardOverlay.unwrap()(self.main),
 			);
+		}
+		if state.visible() {
+			// SAFETY: the worker owns this interface; timeout bounds shutdown when vsync stops.
+			let result = unsafe { self.api.WaitFrameSync.unwrap()(100) };
+			if result == sys::EVROverlayError_VROverlayError_TimedOut {
+				return Ok(());
+			}
+			check(result).context("Wait for SteamVR frame sync")?;
 		}
 		let frame = state.frame.lock().unwrap().take();
 		if state.visible()

@@ -59,6 +59,7 @@ struct App {
 	page: Page,
 	panel_renderer: Option<dashboard::Renderer>,
 	quit_requested: bool,
+	panel_only: bool,
 }
 
 impl Default for App {
@@ -99,6 +100,7 @@ impl Default for App {
 			page: Page::Live,
 			panel_renderer: None,
 			quit_requested: false,
+			panel_only: false,
 		};
 		app.hand.panel().set_enabled(app.config.steamvr_panel);
 		if !app.ready() {
@@ -277,7 +279,9 @@ impl App {
 
 	/// Pushes UI settings to the background threads that read them live.
 	fn sync(&mut self) {
-		self.hand.panel().set_enabled(self.config.steamvr_panel);
+		self.hand
+			.panel()
+			.set_enabled(self.panel_only || self.config.steamvr_panel);
 		if !self.config.speak || !self.config.voice_to_vrchat {
 			self.vrchat_output.lock().unwrap().take();
 		}
@@ -297,6 +301,37 @@ impl App {
 		};
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);
+	}
+}
+
+impl App {
+	fn save_when_idle(&mut self, desktop_pointer_down: bool) {
+		if self.config != self.saved
+			&& !desktop_pointer_down
+			&& !self
+				.panel_renderer
+				.as_ref()
+				.is_some_and(dashboard::Renderer::pointer_down)
+		{
+			self.config.save();
+			self.saved = self.config.clone();
+		}
+	}
+
+	fn set_startup(&mut self, enabled: bool) {
+		let result = (|| -> anyhow::Result<()> {
+			let manifest = dirs::config_dir()
+				.ok_or_else(|| anyhow::anyhow!("No configuration directory available"))?
+				.join("poibox")
+				.join("steamvr.vrmanifest");
+			self.hand
+				.startup()
+				.set_enabled(enabled, manifest, std::env::current_exe()?);
+			Ok(())
+		})();
+		if let Err(error) = result {
+			self.error = format!("SteamVR startup: {error:#}");
+		}
 	}
 }
 
@@ -338,17 +373,7 @@ impl eframe::App for App {
 			Duration::from_secs(1)
 		};
 		ui.ctx().request_repaint_after(refresh);
-		// Wait for drags to finish so a slider doesn't write the file every frame.
-		if self.config != self.saved
-			&& !ui.input(|i| i.pointer.any_down())
-			&& !self
-				.panel_renderer
-				.as_ref()
-				.is_some_and(dashboard::Renderer::pointer_down)
-		{
-			self.config.save();
-			self.saved = self.config.clone();
-		}
+		self.save_when_idle(ui.input(|i| i.pointer.any_down()));
 	}
 }
 
@@ -362,6 +387,11 @@ fn main() -> eframe::Result {
 				.with_target("vrchat_osc::mdns::utils", LevelFilter::OFF),
 		)
 		.init();
+
+	if std::env::args_os().any(|argument| argument == poibox_vr::STARTUP_ARGUMENT) {
+		return dashboard::run_panel_only()
+			.map_err(|error| eframe::Error::AppCreation(error.into()));
+	}
 
 	// shortcut: counts the source tree baked in at compile time, so it reports 0 on machines without the repo.
 	let mut languages = tokei::Languages::new();

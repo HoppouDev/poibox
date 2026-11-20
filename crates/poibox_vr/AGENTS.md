@@ -32,3 +32,15 @@ app, so it never starts SteamVR itself). Building needs CMake.
 - Ignored `creates_and_destroys_native_dashboard_panel` needs running SteamVR
   and no other poibox instance. It checks registration, pixel mouse scale,
   persistent image updates and cleanup.
+- Visibility requires the dashboard to be open, this overlay visible, and its
+  dashboard tab active. This gate precedes WaitFrameSync; hidden panels request
+  no UI frames. Queued frames and presses are cancelled on hiding.
+- `startup.rs` queries registration once per second on the existing OpenVR
+  worker and applies queued UI requests there. Its serde-derived JSON manifest
+  names the current platform’s executable and `--steamvr` arguments. Register
+  adds a persistent manifest and enables auto-launch; Unregister disables it,
+  removes the manifest registration, then deletes the generated file. An
+  unclaimed registered app key is identified with this process. No startup
+  registration is created without an explicit UI request.
+- `quit_requested()` records SteamVR’s Quit event for the panel-only lifecycle;
+  normal desktop mode keeps its original reconnect behavior.

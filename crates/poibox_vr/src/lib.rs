@@ -12,6 +12,8 @@ use openvr::{
 };
 
 mod panel;
+mod startup;
+pub use startup::{STARTUP_ARGUMENT, Startup, StartupStatus};
 mod texture;
 pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, PanelEvent};
 
@@ -34,6 +36,8 @@ pub struct HandNearHead {
 	running: AtomicBool,
 	worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 	panel: Panel,
+	startup: Startup,
+	quit_requested: AtomicBool,
 }
 
 impl HandNearHead {
@@ -48,6 +52,8 @@ impl HandNearHead {
 			running: AtomicBool::new(true),
 			worker: Mutex::new(None),
 			panel: Panel::default(),
+			startup: Startup::default(),
+			quit_requested: AtomicBool::new(false),
 		});
 		let watcher = state.clone();
 		let worker = std::thread::spawn(move || {
@@ -64,6 +70,7 @@ impl HandNearHead {
 					Err(e) => tracing::debug!("SteamVR not available: {e}"),
 				}
 				watcher.panel.disconnected();
+				watcher.startup.disconnected();
 				if watcher.running.load(Ordering::Relaxed) {
 					std::thread::park_timeout(Duration::from_secs(3));
 				}
@@ -71,6 +78,14 @@ impl HandNearHead {
 		});
 		*state.worker.lock().unwrap() = Some(worker);
 		state
+	}
+
+	pub fn startup(&self) -> &Startup {
+		&self.startup
+	}
+
+	pub fn quit_requested(&self) -> bool {
+		self.quit_requested.load(Ordering::Relaxed)
 	}
 
 	pub fn panel(&self) -> &Panel {
@@ -123,7 +138,12 @@ fn watch(
 	let mut head_seen = Instant::now();
 	let mut panel = None;
 	let mut panel_retry = Instant::now() - Duration::from_secs(3);
+	let mut startup_checked = Instant::now() - Duration::from_secs(1);
 	while state.running.load(Ordering::Relaxed) {
+		if startup_checked.elapsed() >= Duration::from_secs(1) || state.startup.pending() {
+			state.startup.tick(context);
+			startup_checked = Instant::now();
+		}
 		if !state.panel.enabled() {
 			panel.take();
 			state.panel.disconnected();
@@ -146,6 +166,7 @@ fn watch(
 			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
 		{
 			if let Event::Quit(_) = info.event {
+				state.quit_requested.store(true, Ordering::Relaxed);
 				system.acknowledge_quit_exiting();
 				return;
 			}

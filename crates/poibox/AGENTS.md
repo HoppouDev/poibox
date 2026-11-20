@@ -111,3 +111,16 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   waits for both desktop and controller drags. `App::drop` stops and joins the
   OpenVR worker before dropping the renderer. The panel uses the same workers,
   settings and preview; changing pages in either view changes both.
+- SteamVR’s manifest passes `--steamvr` (`poibox_vr::STARTUP_ARGUMENT`). That
+  branch runs `dashboard::run_panel_only` without eframe/winit or an OS window.
+  It lazily creates the WGPU adapter/device when the panel is first visible;
+  hidden mode keeps polling speech/downloads and saves settings after drags.
+  The panel is enabled at runtime without changing the saved desktop choice.
+  Its only view cannot disable itself; Close poibox exits, as does SteamVR Quit.
+- The Recording dashboard card registers/unregisters the current executable
+  through `HandNearHead::startup`. The manifest lives beside `config.toml` as
+  `steamvr.vrmanifest`; registration state comes from SteamVR, not settings.
+  Startup registration uses an absolute executable path and must be refreshed
+  after moving it. Desktop UI remains the default when no flag is passed.
+- Headless clipboard output uses arboard, retained after copying to preserve
+  clipboard ownership. Its errors are logged; no window is created for it.
