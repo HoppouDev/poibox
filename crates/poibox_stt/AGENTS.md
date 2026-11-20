@@ -29,11 +29,14 @@ Audio capture and speech recognition with sherpa-onnx.
   an ignored live-audio test that needs no models.
   While speech is detected the buffer is re-decoded every 1.5 s for
   partials; a VAD segment end gives the final.
-- `audio.rs` retains at most 30 seconds of processed audio, adding 800 ms
-  before and 300 ms after native VAD segments. Context stops at previously
+- `audio.rs` retains 30 seconds of idle history and all active speech, adding
+  800 ms before and 300 ms after native VAD segments. Context stops at previously
   emitted audio so neighboring segments cannot repeat it. Interim decoding
   includes onset history too. Trailing context uses silence already observed
-  by VAD, adding no endpoint delay. Tests cover bounds, overlaps and flushes.
+  by VAD, adding no endpoint delay. Prune only after draining finalized segments
+  and updating the active onset: sherpa's duration setting encourages an earlier
+  endpoint but does not force a cut. Tests cover long speech, idle bounds,
+  overlaps and flushes.
 - `silero_vad.onnx` must sit next to the model directory.
 - `open()` false replaces audio with silence (push to talk), which also ends
   the current sentence. The lock-free gate is sampled on the capture callback

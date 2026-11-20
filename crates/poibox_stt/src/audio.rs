@@ -18,15 +18,23 @@ pub(super) struct Audio {
 impl Audio {
 	pub fn push(&mut self, samples: &[f32]) {
 		self.samples.extend(samples);
-		let excess = self.samples.len().saturating_sub(CAPACITY);
+	}
+
+	pub fn prune(&mut self, active_start: Option<usize>) {
+		// VAD's duration setting does not force a cut; keep active speech until finalization.
+		let keep = self
+			.end()
+			.saturating_sub(CAPACITY)
+			.min(active_start.unwrap_or(self.end()));
+		let excess = keep.saturating_sub(self.offset);
 		self.samples.drain(..excess);
 		self.offset += excess;
 	}
 
 	pub fn onset(&self) -> usize {
-		// VAD first confirms 250 ms of speech and retains two 512-sample windows.
+		// Include VAD's 250 ms confirmation, two windows and up to one pending window.
 		self.end()
-			.saturating_sub(BEFORE + RATE as usize / 4 + 2 * 512)
+			.saturating_sub(BEFORE + RATE as usize / 4 + 3 * 512)
 	}
 
 	pub fn interim(&self, start: usize) -> Vec<f32> {
@@ -76,9 +84,40 @@ fn keeps_interim_onsets_and_bounds_history_during_long_silence() {
 	let samples: Vec<_> = (0..CAPACITY + 200).map(|i| i as f32).collect();
 	for chunk in samples.chunks(85) {
 		audio.push(chunk);
+		audio.prune(None);
 		assert!(audio.samples.len() <= CAPACITY);
 	}
 	assert_eq!(audio.interim(0), samples[200..]);
 	assert_eq!(audio.interim(audio.onset()), samples[audio.onset()..]);
 	assert_eq!(audio.finish(0, 100), samples[200..100 + AFTER]);
+}
+
+#[test]
+fn retains_long_active_segments_until_finalization_then_prunes() {
+	let mut audio = Audio::default();
+	let rate = RATE as usize;
+	let samples: Vec<_> = (0..CAPACITY + rate * 10).map(|i| i as f32).collect();
+	audio.push(&samples[..rate]);
+	let onset = audio.onset();
+	for chunk in samples[rate..].chunks(1600) {
+		audio.push(chunk);
+		audio.prune(Some(onset));
+	}
+	assert_eq!(audio.interim(onset), samples[onset..]);
+	assert_eq!(
+		audio.finish(rate, samples.len() - rate),
+		samples[rate - BEFORE..]
+	);
+	audio.prune(None);
+	assert_eq!(audio.samples.len(), CAPACITY);
+	assert!(audio.interim(onset).is_empty());
+	// The next segment keeps its context without repeating already emitted audio.
+	let next: Vec<_> = (samples.len()..samples.len() + rate * 2)
+		.map(|i| i as f32)
+		.collect();
+	audio.push(&next);
+	assert_eq!(
+		audio.finish(samples.len() + rate, rate),
+		next[rate - BEFORE..]
+	);
 }

@@ -45,8 +45,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   The GPU checkbox is also locked during downloads.
 - `wait_for_sentence` defaults to true, including for older configs. The STT
   callback ignores partials before updating either OSC or the preview; disabling
-  it restores live updates. Finality comes from VAD (a pause or the 15 s segment
-  cap), not punctuation. TTS always receives only finals.
+  it restores live updates. Finality comes from VAD rather than punctuation.
+  After 15 s VAD prefers a quicker endpoint; this is not a hard segment cap.
+  TTS always receives only finals.
 - The chatbox font is saved as `Config::font` and mirrored into a mutex by
   `sync()` so it can change while listening. The transcript uses the same
   `Font::apply` conversion; TTS continues to receive the original text.

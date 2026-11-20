@@ -251,6 +251,7 @@ fn transcribe(
 			since_partial = 0;
 			speech_start = None;
 		}
+		audio.prune(speech_start);
 		on_activity(if vad.detected() {
 			Activity::Listening
 		} else {
@@ -470,7 +471,7 @@ fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 			min_silence_duration: 0.5,
 			min_speech_duration: 0.25,
 			window_size: 512,
-			// Long enough for a full 144-character chatbox message.
+			// Prefer a quicker endpoint after 15 s; this does not force a segment boundary.
 			max_speech_duration: 15.0,
 		},
 		sample_rate: RATE,
