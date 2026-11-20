@@ -1,0 +1,1021 @@
+//! Application views. Model/audio ownership and live settings stay in `App`.
+
+use eframe::egui::{self, Color32, RichText};
+use egui_lucide::Lucide;
+use poibox_fancify::Font;
+use poibox_setup::{Part, State};
+use poibox_stt::{Activity, InputGain};
+
+use super::{App, Page, inference, preview};
+use crate::theme::{BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SURFACE0, TEXT};
+
+impl App {
+	pub(super) fn render(&mut self, ui: &mut egui::Ui) {
+		egui::Panel::top("navigation")
+			.frame(egui::Frame::new().fill(MANTLE).inner_margin(18))
+			.show(ui, |ui| self.navigation(ui));
+		egui::Panel::bottom("session footer")
+			.frame(egui::Frame::new().fill(MANTLE).inner_margin(12))
+			.show(ui, |ui| {
+				ui.horizontal_wrapped(|ui| {
+					badge(
+						ui,
+						if self.config.gpu_acceleration {
+							"GPU processing"
+						} else {
+							"CPU processing"
+						},
+						MAUVE,
+					);
+					if self.config.hand_to_talk {
+						badge(
+							ui,
+							if self.hand.connected() {
+								"SteamVR connected"
+							} else {
+								"SteamVR offline"
+							},
+							if self.hand.connected() {
+								GREEN
+							} else {
+								OVERLAY0
+							},
+						);
+					} else {
+						badge(ui, "Continuous recording", OVERLAY0);
+					}
+					if self.installer.busy()
+						&& ui.small_button("Installation in progress →").clicked()
+					{
+						self.navigate(Page::Downloads);
+					}
+				});
+			});
+		egui::CentralPanel::default()
+			.frame(egui::Frame::new().fill(BASE).inner_margin(20))
+			.show(ui, |ui| {
+				egui::ScrollArea::vertical()
+					.id_salt(self.page as u8)
+					.auto_shrink([false, false])
+					.show(ui, |ui| {
+						if !self.error.is_empty() {
+							card(ui, Lucide::CircleAlert, "Unable to continue", |ui| {
+								ui.add(
+									egui::Label::new(RichText::new(&self.error).color(RED)).wrap(),
+								);
+								if ui.small_button("Dismiss").clicked() {
+									self.error.clear();
+								}
+							});
+						}
+						match self.page {
+							Page::Live => self.live_view(ui),
+							Page::Recording => self.recording_view(ui),
+							Page::Output => self.output_view(ui),
+							Page::Downloads => self.downloads_view(ui),
+						}
+					});
+			});
+	}
+
+	fn navigate(&mut self, page: Page) {
+		if page == Page::Downloads && self.page != page && !self.installer.busy() {
+			self.installer.refresh(&self.paths);
+		}
+		self.page = page;
+	}
+
+	fn navigation(&mut self, ui: &mut egui::Ui) {
+		let brand = |ui: &mut egui::Ui| {
+			ui.horizontal(|ui| {
+				ui.add(Lucide::AudioLines.size(30.0).color(MAUVE));
+				ui.vertical(|ui| {
+					ui.label(RichText::new("poibox").size(24.0).strong());
+					ui.label(RichText::new("Speech for VRChat").small().weak());
+				});
+			});
+		};
+		if ui.available_width() >= 620.0 {
+			ui.horizontal(|ui| {
+				brand(ui);
+				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+					ui.allocate_ui_with_layout(
+						egui::vec2(210.0, 44.0),
+						egui::Layout::top_down(egui::Align::Min),
+						|ui| self.power_button(ui),
+					);
+				});
+			});
+		} else {
+			brand(ui);
+			ui.add_space(6.0);
+			self.power_button(ui);
+		}
+		ui.add_space(12.0);
+		ui.spacing_mut().button_padding.x = 6.0;
+		ui.columns(4, |columns| {
+			for (ui, (page, label)) in columns.iter_mut().zip([
+				(Page::Live, "Live"),
+				(Page::Recording, "Recording"),
+				(Page::Output, "Output"),
+				(Page::Downloads, "Downloads"),
+			]) {
+				let selected = self.page == page;
+				let button = egui::Button::new(
+					RichText::new(label)
+						.size(if ui.available_width() < 100.0 {
+							13.0
+						} else {
+							14.0
+						})
+						.color(if selected { CRUST } else { TEXT }),
+				)
+				.fill(if selected { MAUVE } else { SURFACE0 })
+				.corner_radius(7)
+				.truncate();
+				if ui.add_sized([ui.available_width(), 32.0], button).clicked() {
+					self.navigate(page);
+				}
+			}
+		});
+	}
+
+	fn power_button(&mut self, ui: &mut egui::Ui) {
+		let running = self.running();
+		let (icon, label, color) = if self.starting.is_some() {
+			(Lucide::Square, "Cancel startup", PEACH)
+		} else if self.listener.is_some() {
+			(Lucide::Square, "Stop listening", RED)
+		} else if !self.ready() {
+			(Lucide::Download, "Set up components", MAUVE)
+		} else if !self.config.chatbox && !self.config.speak {
+			(Lucide::MessageSquareText, "Choose an output", MAUVE)
+		} else if self.device().is_empty() {
+			(Lucide::Mic, "Choose a recording device", MAUVE)
+		} else {
+			(Lucide::Mic, "Start listening", MAUVE)
+		};
+		let button = egui::Button::image_and_text(
+			icon.size(18.0).color(CRUST).image(),
+			RichText::new(label).strong().color(CRUST),
+		)
+		.fill(color)
+		.corner_radius(9)
+		.min_size(egui::vec2(ui.available_width(), 44.0));
+		if ui.add(button).clicked() {
+			if running {
+				(self.listener, self.starting) = (None, None);
+			} else {
+				self.installer.refresh(&self.paths);
+				if !self.ready() {
+					self.navigate(Page::Downloads);
+				} else if !self.config.chatbox && !self.config.speak {
+					self.navigate(Page::Output);
+				} else if self.device().is_empty() {
+					self.navigate(Page::Recording);
+				} else {
+					self.start(ui.ctx());
+				}
+			}
+		}
+	}
+
+	fn live_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Your conversation",
+			"Speak naturally. Follow your transcription and recording level here.",
+		);
+		let (icon, color, text) = self.activity_state();
+		status(ui, icon, color, &text);
+		if !self.ready() {
+			ui.add_space(8.0);
+			ui.label("Install the required components before starting your first session.");
+			if ui.button("Open setup →").clicked() {
+				self.navigate(Page::Downloads);
+			}
+		} else if self.running() && self.config.hand_to_talk && !self.hand.connected() {
+			ui.label(RichText::new("Controller activation is waiting for SteamVR.").color(PEACH));
+			if ui.button("Change recording activation →").clicked() {
+				self.navigate(Page::Recording);
+			}
+		}
+		ui.add_space(18.0);
+		if ui.available_width() >= 740.0 {
+			ui.columns(2, |columns| {
+				self.transcript(&mut columns[0]);
+				self.session_card(&mut columns[1]);
+			});
+		} else {
+			self.transcript(ui);
+			self.session_card(ui);
+		}
+	}
+
+	fn transcript(&self, ui: &mut egui::Ui) {
+		ui.label(RichText::new("CHATBOX PREVIEW").small().color(OVERLAY0));
+		ui.add_space(16.0);
+		let heard = self.heard.lock().unwrap().clone();
+		let text = if heard.is_empty() {
+			if self.starting.is_some() {
+				"Initializing audio processing…"
+			} else if self.listener.is_some() {
+				"Ready for speech input."
+			} else {
+				"Select Start listening to begin."
+			}
+		} else {
+			&heard
+		};
+		preview::show(ui, &self.config.font.apply(text));
+		ui.horizontal(|ui| {
+			if ui
+				.add_enabled(!heard.is_empty(), egui::Button::new("Copy text"))
+				.clicked()
+			{
+				ui.ctx().copy_text(heard);
+			}
+			if ui
+				.add_enabled(
+					!self.heard.lock().unwrap().is_empty(),
+					egui::Button::new("Clear preview"),
+				)
+				.clicked()
+			{
+				self.heard.lock().unwrap().clear();
+			}
+		});
+		ui.add_space(18.0);
+	}
+
+	fn session_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Activity, "Session", |ui| {
+			ui.label(RichText::new("Recording device").small().weak());
+			ui.add(
+				egui::Label::new(if self.device().is_empty() {
+					"No recording device available"
+				} else {
+					self.device()
+				})
+				.truncate(),
+			);
+			self.input_meter(ui);
+			ui.separator();
+			ui.label(RichText::new("Output").small().weak());
+			let text = match (self.config.chatbox, self.config.speak) {
+				(true, true) => "VRChat chatbox + synthesized speech",
+				(true, false) => "VRChat chatbox",
+				(false, true) => "Synthesized speech",
+				(false, false) => "No output selected",
+			};
+			ui.label(text);
+			let (_, color, activation) = self.recording_state();
+			ui.add(egui::Label::new(RichText::new(activation).small().color(color)).wrap());
+			ui.horizontal_wrapped(|ui| {
+				if ui.button("Recording settings").clicked() {
+					self.navigate(Page::Recording);
+				}
+				if ui.button("Output settings").clicked() {
+					self.navigate(Page::Output);
+				}
+			});
+		});
+	}
+
+	fn input_meter(&self, ui: &mut egui::Ui) {
+		let db = if self.listener.is_some() {
+			self.input_level_db
+		} else {
+			f32::NEG_INFINITY
+		};
+		let label = if self.listener.is_none() {
+			"Inactive".into()
+		} else if db.is_finite() {
+			format!("{db:.0} dBFS")
+		} else {
+			"Silence".into()
+		};
+		ui.horizontal(|ui| {
+			ui.label(RichText::new("Device input level").small());
+			ui.weak(label);
+		});
+		let color = if db >= -1.0 {
+			RED
+		} else if db >= -6.0 {
+			PEACH
+		} else {
+			GREEN
+		};
+		level_bar(ui, ((db + 60.0) / 60.0).clamp(0.0, 1.0), color, "Device input level")
+			.on_hover_text("Recording device peak before input gain and recording activation. 0 dBFS is the maximum digital level.");
+	}
+
+	fn recording_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Recording",
+			"Choose your input, balance its level, and decide when to listen.",
+		);
+		if self.running() {
+			ui.label(
+				RichText::new(
+					"Stop listening to change devices. Gain and activation can be adjusted live.",
+				)
+				.small()
+				.color(PEACH),
+			);
+			ui.add_space(8.0);
+		}
+		if ui.available_width() >= 740.0 {
+			ui.columns(2, |columns| {
+				self.recording_card(&mut columns[0]);
+				self.activation_card(&mut columns[1]);
+			});
+		} else {
+			self.recording_card(ui);
+			self.activation_card(ui);
+		}
+	}
+
+	fn refresh_devices(&mut self) {
+		self.devices = poibox_stt::input_devices();
+		self.outputs = poibox_tts::output_devices();
+	}
+
+	fn recording_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Mic, "Recording device", |ui| {
+			let shown = self.device().to_owned();
+			ui.add_enabled_ui(!self.running(), |ui| {
+				device_picker(
+					ui,
+					"recording device",
+					&self.devices,
+					&mut self.config.device,
+					&shown,
+				);
+				if ui.small_button("Refresh devices").clicked() {
+					self.refresh_devices();
+				}
+			});
+			if !self.config.device.is_empty() && !self.devices.contains(&self.config.device) {
+				ui.add(
+					egui::Label::new(
+						RichText::new(
+							"The saved recording device is unavailable. The available device shown above will be used.",
+						)
+						.small()
+						.color(PEACH),
+					)
+					.wrap(),
+				);
+			}
+			ui.add_space(8.0);
+			self.input_meter(ui);
+			ui.add_space(8.0);
+			ui.checkbox(&mut self.config.auto_input_gain, "Automatic input gain")
+				.on_hover_text(
+					"Continuously adjusts the recording level and replaces manual gain.",
+				);
+			ui.add_enabled_ui(!self.config.auto_input_gain, |ui| {
+				ui.label("Input gain");
+				ui.allocate_ui_with_layout(
+					egui::vec2(ui.available_width(), 28.0),
+					egui::Layout::right_to_left(egui::Align::Center),
+					|ui| {
+						ui.add(
+							egui::DragValue::new(&mut self.config.input_gain_db)
+								.range(InputGain::MIN_DB..=InputGain::MAX_DB)
+								.suffix(" dB")
+								.speed(0.2),
+						);
+						ui.spacing_mut().slider_width = ui.available_width();
+						ui.add(
+							egui::Slider::new(
+								&mut self.config.input_gain_db,
+								InputGain::MIN_DB..=InputGain::MAX_DB,
+							)
+							.show_value(false),
+						);
+					},
+				);
+			});
+			ui.label(
+				RichText::new(
+					"0 dB preserves the original level. Gain affects speech detection and recognition.",
+				)
+				.small()
+				.weak(),
+			);
+		});
+	}
+
+	fn activation_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Hand, "Recording activation", |ui| {
+			ui.radio_value(&mut self.config.hand_to_talk, false, "Continuous recording");
+			ui.radio_value(
+				&mut self.config.hand_to_talk,
+				true,
+				"Controller near headset",
+			);
+			if self.config.hand_to_talk {
+				ui.add_space(6.0);
+				ui.horizontal(|ui| {
+					ui.label("Controller");
+					ui.selectable_value(&mut self.config.left_hand, true, "Left");
+					ui.selectable_value(&mut self.config.left_hand, false, "Right");
+				});
+				ui.label("Activation distance");
+				ui.allocate_ui_with_layout(
+					egui::vec2(ui.available_width(), 28.0),
+					egui::Layout::right_to_left(egui::Align::Center),
+					|ui| {
+						ui.add(
+							egui::DragValue::new(&mut self.config.hand_distance_cm)
+								.range(5.0..=50.0)
+								.suffix(" cm"),
+						);
+						ui.spacing_mut().slider_width = ui.available_width();
+						ui.add(
+							egui::Slider::new(&mut self.config.hand_distance_cm, 5.0..=50.0)
+								.show_value(false),
+						);
+					},
+				);
+				ui.label(
+					RichText::new(
+						"Requires SteamVR. Move the selected controller near your headset to speak.",
+					)
+					.small()
+					.weak(),
+				);
+			}
+			let (icon, color, text) = self.recording_state();
+			status(ui, icon, color, text);
+		});
+	}
+
+	fn output_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Output",
+			"Send text, synthesize speech, or use both together.",
+		);
+		if self.running() {
+			ui.label(
+				RichText::new(
+					"Text settings update live. Stop listening to change speech synthesis or routing.",
+				)
+				.small()
+				.color(PEACH),
+			);
+			ui.add_space(8.0);
+		}
+		if ui.available_width() >= 740.0 {
+			ui.columns(2, |columns| {
+				self.chatbox_card(&mut columns[0]);
+				self.voice_card(&mut columns[1]);
+			});
+		} else {
+			self.chatbox_card(ui);
+			self.voice_card(ui);
+		}
+		if !self.config.chatbox && !self.config.speak {
+			status(
+				ui,
+				Lucide::TriangleAlert,
+				PEACH,
+				"Select at least one output to start listening.",
+			);
+		}
+		ui.add_space(12.0);
+		ui.label(RichText::new("FONT PREVIEW").small().color(OVERLAY0));
+		let heard = self.heard.lock().unwrap().clone();
+		preview::show(
+			ui,
+			&self.config.font.apply(if heard.is_empty() {
+				"Hello, VRChat!"
+			} else {
+				&heard
+			}),
+		);
+	}
+
+	fn chatbox_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::MessageSquareText, "VRChat chatbox", |ui| {
+			ui.checkbox(&mut self.config.chatbox, "Send text to the VRChat chatbox");
+			ui.checkbox(
+				&mut self.config.wait_for_sentence,
+				"Wait for sentence completion",
+			)
+			.on_hover_text(
+				"Update after a pause ends the utterance. Interim text can change as speech continues.",
+			);
+			ui.label(
+				RichText::new("Sentence completion also applies to the live preview.")
+					.small()
+					.weak(),
+			);
+			ui.add_space(6.0);
+			ui.label("Chatbox font");
+			egui::ComboBox::from_id_salt("chatbox font")
+				.selected_text(self.config.font.name())
+				.width(ui.available_width())
+				.show_ui(ui, |ui| {
+					for font in Font::ALL {
+						ui.selectable_value(&mut self.config.font, font, font.name());
+					}
+				});
+			ui.label(
+				RichText::new(
+					"Formatting changes the text only. Synthesized speech uses the original words.",
+				)
+				.small()
+				.weak(),
+			);
+		});
+	}
+
+	fn voice_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Volume2, "Speech synthesis", |ui| {
+			ui.add_enabled_ui(!self.running(), |ui| {
+				ui.checkbox(&mut self.config.speak, "Enable speech synthesis");
+				if !self.config.speak {
+					ui.label(
+						RichText::new(
+							"Speak completed sentences through a playback device or directly into VRChat.",
+						)
+						.small()
+						.weak(),
+					);
+					return;
+				}
+				ui.label("Destination");
+				ui.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device");
+				ui.radio_value(
+					&mut self.config.voice_to_vrchat,
+					true,
+					"VRChat recording device",
+				);
+				if self.config.voice_to_vrchat {
+					ui.label(
+						RichText::new(if cfg!(target_os = "linux") {
+							"Start listening, then select poibox Recording Device as the VRChat audio input."
+						} else {
+							"Requires VB-CABLE. Select CABLE Output as the VRChat recording device."
+						})
+						.small()
+						.weak(),
+					);
+					ui.checkbox(
+						&mut self.config.monitor_voice,
+						"Enable local audio monitoring",
+					);
+				}
+				if !self.config.voice_to_vrchat || self.config.monitor_voice {
+					ui.label("Playback device");
+					let shown = self.output().to_owned();
+					device_picker(
+						ui,
+						"playback device",
+						&self.outputs,
+						&mut self.config.output_device,
+						&shown,
+					);
+					if ui.small_button("Refresh devices").clicked() {
+						self.refresh_devices();
+					}
+					if !self.config.output_device.is_empty()
+						&& !self.outputs.contains(&self.config.output_device)
+					{
+						ui.label(
+							RichText::new(
+								"The saved playback device is unavailable. The available device shown above will be used.",
+							)
+							.small()
+							.color(PEACH),
+						);
+					}
+				}
+			});
+			if self.config.speak && !self.ready() {
+				ui.label(
+					RichText::new("Speech synthesis needs additional components.").color(PEACH),
+				);
+				if ui.button("Open downloads →").clicked() {
+					self.navigate(Page::Downloads);
+				}
+			}
+		});
+	}
+
+	fn downloads_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Models & setup",
+			"Install once. Downloads continue when you switch views.",
+		);
+		card(ui, Lucide::Cpu, "Processing", |ui| {
+			let previous = self.config.gpu_acceleration;
+			ui.add_enabled_ui(!self.running() && !self.installer.busy(), |ui| {
+				ui.horizontal(|ui| {
+					ui.radio_value(&mut self.config.gpu_acceleration, false, "CPU");
+					ui.add_enabled_ui(inference::GPU_SUPPORTED, |ui| {
+						ui.radio_value(&mut self.config.gpu_acceleration, true, "GPU acceleration");
+					});
+				});
+			});
+			if !inference::GPU_SUPPORTED {
+				ui.label(
+					RichText::new("GPU acceleration requires a GPU-enabled build.")
+						.small()
+						.weak(),
+				);
+			} else {
+				ui.label(RichText::new("Accelerates speech recognition, voice detection and speech synthesis. Existing CPU models are kept.").small().weak());
+			}
+			if self.running() || self.installer.busy() {
+				ui.label(
+					RichText::new(
+						"Stop listening and finish installation before changing processing mode.",
+					)
+					.small()
+					.color(PEACH),
+				);
+			}
+			if previous != self.config.gpu_acceleration {
+				self.sync();
+			}
+		});
+		let required = self.required_parts();
+		let ready = required
+			.iter()
+			.filter(|p| self.installer.state(**p) == State::Installed)
+			.count();
+		ui.horizontal_wrapped(|ui| {
+			ui.label(RichText::new("Required for your setup").size(18.0).strong());
+			badge(
+				ui,
+				&format!("{ready}/{} ready", required.len()),
+				if ready == required.len() {
+					GREEN
+				} else {
+					PEACH
+				},
+			);
+			if ui
+				.add_enabled(!self.installer.busy(), egui::Button::new("Refresh status"))
+				.clicked()
+			{
+				self.installer.refresh(&self.paths);
+			}
+		});
+		self.install_button(ui, &required, "Install required components");
+		ui.add_space(10.0);
+		self.component_grid(ui, &required);
+		if !self.config.speak {
+			ui.add_space(8.0);
+			ui.label(
+				RichText::new("Optional · Speech synthesis")
+					.size(18.0)
+					.strong(),
+			);
+			ui.label(
+				RichText::new(
+					"Add voice output when you need it. These components are not required for text.",
+				)
+				.small()
+				.weak(),
+			);
+			self.install_button(ui, &[Part::Voice, Part::Espeak], "Install voice components");
+			self.component_grid(ui, &[Part::Voice, Part::Espeak]);
+		}
+		egui::CollapsingHeader::new("Storage location").show(ui, |ui| {
+			ui.add(egui::Label::new(self.paths.data.display().to_string()).wrap());
+			ui.horizontal(|ui| {
+				if ui.button("Open data folder").clicked() {
+					let result = std::fs::create_dir_all(&self.paths.data).and_then(|_| {
+						std::process::Command::new(if cfg!(target_os = "linux") {
+							"xdg-open"
+						} else {
+							"explorer"
+						})
+						.arg(&self.paths.data)
+						.spawn()
+					});
+					if let Err(error) = result {
+						self.error = format!("Unable to open data folder: {error}");
+					}
+				}
+				if ui.button("Copy path").clicked() {
+					ui.ctx().copy_text(self.paths.data.display().to_string());
+				}
+			});
+		});
+	}
+
+	fn install_button(&mut self, ui: &mut egui::Ui, parts: &[Part], label: &str) {
+		let missing: Vec<_> = parts
+			.iter()
+			.copied()
+			.filter(|p| self.installer.state(*p) != State::Installed)
+			.collect();
+		if missing.is_empty() {
+			return;
+		}
+		let downloadable: Vec<_> = missing
+			.iter()
+			.copied()
+			.filter(|p| p.size_mb(&self.paths) > 0)
+			.collect();
+		let mb: u32 = downloadable.iter().map(|p| p.size_mb(&self.paths)).sum();
+		let busy = self.installer.busy();
+		let label = if busy {
+			"Installation in progress…".into()
+		} else if downloadable.is_empty() {
+			"Refresh system components".into()
+		} else {
+			format!("{label} · up to {mb} MB")
+		};
+		let button = egui::Button::new(RichText::new(label).color(CRUST).strong())
+			.fill(MAUVE)
+			.corner_radius(8);
+		if ui.add_enabled(!busy, button).clicked() {
+			if downloadable.is_empty() {
+				self.installer.refresh(&self.paths);
+			} else {
+				let ctx = ui.ctx().clone();
+				self.installer
+					.install_parts(&self.paths, &downloadable, move || {
+						ctx.request_repaint_after(std::time::Duration::from_millis(100))
+					});
+			}
+		}
+	}
+
+	fn component_grid(&mut self, ui: &mut egui::Ui, parts: &[Part]) {
+		if ui.available_width() >= 740.0 {
+			for row in parts.chunks(2) {
+				ui.columns(2, |columns| {
+					for (ui, part) in columns.iter_mut().zip(row) {
+						self.component_card(ui, *part);
+					}
+				});
+			}
+		} else {
+			for part in parts {
+				self.component_card(ui, *part);
+			}
+		}
+	}
+
+	fn component_card(&mut self, ui: &mut egui::Ui, part: Part) {
+		let state = self.installer.state(part);
+		let (icon, color, label) = match &state {
+			State::Installed => (Lucide::CircleCheck, GREEN, "Ready"),
+			State::Queued => (Lucide::Clock, OVERLAY0, "Queued"),
+			State::Downloading(_) => (Lucide::Download, MAUVE, "Downloading"),
+			State::Preparing => (Lucide::Settings, MAUVE, "Preparing"),
+			State::Failed(_) => (Lucide::CircleAlert, RED, "Needs attention"),
+			State::Missing if part.size_mb(&self.paths) == 0 => {
+				(Lucide::Languages, PEACH, "System package")
+			}
+			State::Missing => (Lucide::Download, OVERLAY0, "Not installed"),
+		};
+		ui.push_id(part.name(), |ui| {
+			card(ui, icon, part.name(), |ui| {
+				badge(ui, label, color);
+				ui.label(RichText::new(part.description()).small().weak());
+				match state {
+					State::Downloading(f) => {
+						ui.label(format!("{:.0}% downloaded", f * 100.0));
+						level_bar(ui, f, MAUVE, "Download progress");
+					}
+					State::Preparing => {
+						ui.label(
+							RichText::new("Verifying files and preparing models…")
+								.small()
+								.color(MAUVE),
+						);
+					}
+					State::Failed(ref error) => {
+						ui.label(
+							RichText::new(
+								"Installation failed. Other components can still finish.",
+							)
+							.small()
+							.color(RED),
+						);
+						egui::CollapsingHeader::new("Error details").show(ui, |ui| {
+							ui.add(egui::Label::new(error).wrap());
+						});
+						if ui
+							.add_enabled(
+								!self.installer.busy(),
+								egui::Button::new("Retry component"),
+							)
+							.clicked()
+						{
+							let ctx = ui.ctx().clone();
+							self.installer.install_parts(&self.paths, &[part], move || {
+								ctx.request_repaint_after(std::time::Duration::from_millis(100))
+							});
+						}
+					}
+					State::Missing if part.size_mb(&self.paths) == 0 => {
+						ui.label(
+							RichText::new(
+								"Install the espeak-ng system package, then refresh status.",
+							)
+							.small()
+							.color(PEACH),
+						);
+					}
+					_ => {}
+				}
+			})
+		});
+	}
+}
+
+fn heading(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+	ui.label(RichText::new(title).size(25.0).strong());
+	ui.add(egui::Label::new(RichText::new(subtitle).weak()).wrap());
+	ui.add_space(14.0);
+}
+
+fn card(ui: &mut egui::Ui, icon: Lucide, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+	egui::Frame::new()
+		.fill(MANTLE)
+		.stroke(egui::Stroke::new(1.0, SURFACE0))
+		.corner_radius(12)
+		.inner_margin(16)
+		.show(ui, |ui| {
+			ui.set_width(ui.available_width());
+			ui.horizontal(|ui| {
+				ui.add(icon.size(18.0).color(MAUVE));
+				ui.label(RichText::new(title).strong().size(16.0));
+			});
+			ui.add_space(8.0);
+			add(ui);
+		});
+	ui.add_space(12.0);
+}
+
+fn status(ui: &mut egui::Ui, icon: Lucide, color: Color32, text: &str) {
+	ui.horizontal_top(|ui| {
+		ui.add(icon.size(16.0).color(color));
+		ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+	});
+}
+
+fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+	ui.label(RichText::new(text).small().color(color));
+}
+
+fn device_picker(ui: &mut egui::Ui, id: &str, options: &[String], value: &mut String, shown: &str) {
+	egui::ComboBox::from_id_salt(id)
+		.selected_text(if shown.is_empty() {
+			"No devices available"
+		} else {
+			shown
+		})
+		.width(ui.available_width())
+		.truncate()
+		.show_ui(ui, |ui| {
+			for option in options {
+				ui.selectable_value(value, option.clone(), option);
+			}
+		});
+}
+
+fn level_bar(ui: &mut egui::Ui, progress: f32, color: Color32, label: &str) -> egui::Response {
+	let progress = progress.clamp(0.0, 1.0);
+	let (rect, response) =
+		ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+	response.widget_info(|| {
+		let mut info =
+			egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, ui.is_enabled(), label);
+		info.value = Some(f64::from(progress) * 100.0);
+		info
+	});
+	if ui.is_rect_visible(rect) {
+		ui.painter().rect_filled(rect, 3, SURFACE0);
+		if progress > 0.0 {
+			let mut fill = rect;
+			fill.max.x = rect.min.x + rect.width() * progress;
+			ui.painter()
+				.with_clip_rect(fill)
+				.rect_filled(rect, 3, color);
+		}
+	}
+	response
+}
+
+#[test]
+fn tracks_keep_zero_empty_and_clip_the_moving_edge() {
+	let ctx = egui::Context::default();
+	crate::theme::apply(&ctx);
+	for progress in [0.0, 0.5, 1.0] {
+		let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+			assert_eq!(level_bar(ui, progress, GREEN, "Level").rect.height(), 6.0);
+		});
+		let fills: Vec<_> = output
+			.shapes
+			.iter()
+			.filter_map(|shape| match &shape.shape {
+				egui::Shape::Rect(rect) if rect.fill == GREEN => Some((rect, shape.clip_rect)),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(fills.len(), usize::from(progress > 0.0));
+		if let Some((rect, clip)) = fills.first() {
+			assert_eq!(rect.corner_radius.nw, 3);
+			assert!((clip.width() - rect.rect.width() * progress).abs() < 1.0);
+		}
+		output.textures_delta.clear();
+	}
+}
+
+impl App {
+	fn activity_state(&self) -> (Lucide, Color32, String) {
+		if !self.running() {
+			return (
+				Lucide::Clock,
+				OVERLAY0,
+				"Waiting · Transcription inactive".into(),
+			);
+		}
+		let activity = *self.activity.lock().unwrap();
+		let voice = *self.voice_stage.lock().unwrap();
+		let stage = match (activity, voice) {
+			(Activity::Processing(stage), Some(voice)) => Some(format!("{stage} / {voice}")),
+			(Activity::Processing(stage), None) | (_, Some(stage)) => Some(stage.into()),
+			_ => None,
+		};
+		if let Some(stage) = stage {
+			return (Lucide::LoaderCircle, PEACH, format!("Processing · {stage}"));
+		}
+		if self.starting.is_some() {
+			return (
+				Lucide::LoaderCircle,
+				PEACH,
+				"Processing · Initializing audio".into(),
+			);
+		}
+		if self.config.hand_to_talk {
+			if !self.hand.connected() {
+				return (Lucide::Clock, PEACH, "Waiting · SteamVR connection".into());
+			}
+			if !self.hand.near() {
+				return (
+					Lucide::MicOff,
+					OVERLAY0,
+					"Waiting · Controller near headset".into(),
+				);
+			}
+		}
+		match activity {
+			Activity::Listening => (
+				Lucide::AudioLines,
+				GREEN,
+				"Listening · Speech detected".into(),
+			),
+			_ => (Lucide::Clock, OVERLAY0, "Waiting · For speech".into()),
+		}
+	}
+
+	/// Recording device status for the activation controls.
+	fn recording_state(&self) -> (Lucide, Color32, &'static str) {
+		if !self.running() {
+			return (
+				Lucide::Mic,
+				OVERLAY0,
+				if self.config.hand_to_talk {
+					"Controller activation selected · requires SteamVR"
+				} else {
+					"Continuous recording selected"
+				},
+			);
+		}
+		if !self.config.hand_to_talk {
+			return (Lucide::Mic, GREEN, "Recording device active");
+		}
+		match (self.hand.connected(), self.hand.near()) {
+			(false, _) => (
+				Lucide::TriangleAlert,
+				PEACH,
+				"Recording device muted. Connect to SteamVR to enable recording.",
+			),
+			(true, true) => (
+				Lucide::Mic,
+				GREEN,
+				"Recording device active · Controller near headset",
+			),
+			(true, false) => (
+				Lucide::MicOff,
+				OVERLAY0,
+				"Recording device muted · Controller outside activation range",
+			),
+		}
+	}
+}

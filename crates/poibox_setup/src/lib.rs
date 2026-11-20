@@ -2,6 +2,7 @@
 
 mod quantize;
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::Read;
 #[cfg(windows)]
@@ -164,7 +165,7 @@ impl Part {
 		}
 	}
 
-	fn install(self, paths: &Paths, progress: &dyn Fn(f32)) -> anyhow::Result<()> {
+	fn install(self, paths: &Paths, progress: &dyn Fn(State)) -> anyhow::Result<()> {
 		#[cfg(target_os = "linux")]
 		if self == Part::Espeak {
 			if self.installed(paths) {
@@ -185,17 +186,27 @@ impl Part {
 				.iter()
 				.all(|(source, _)| source.is_file())
 		{
+			progress(State::Preparing);
 			return self.prepare_gpu(paths);
 		}
 		let models = paths.data.join("models");
-		let body = download(&self.url(paths), self.sha256(paths), progress)?;
+		let downloading = |f| {
+			progress(if f >= 1.0 {
+				State::Preparing
+			} else {
+				State::Downloading(f)
+			})
+		};
+		let body = download(&self.url(paths), self.sha256(paths), &downloading)?;
 		match self {
 			Part::Speech if paths.gpu => {
 				unpack(body, &models, PARAKEET_GPU)?;
+				progress(State::Preparing);
 				self.prepare_gpu(paths)
 			}
 			Part::Voice if paths.gpu => {
 				unpack(body, &models, KOKORO_GPU)?;
+				progress(State::Preparing);
 				self.prepare_gpu(paths)
 			}
 			Part::Speech => unpack(body, &models, PARAKEET),
@@ -251,11 +262,13 @@ pub enum State {
 	Queued,
 	/// Fraction downloaded, 0 to 1.
 	Downloading(f32),
+	/// Verifying, installing or preparing GPU model weights.
+	Preparing,
 	Installed,
 	Failed(String),
 }
 
-/// Installs parts one after another on a background thread.
+/// Installs up to two independent parts concurrently.
 pub struct Installer {
 	states: Arc<Mutex<Vec<(Part, State)>>>,
 }
@@ -290,9 +303,10 @@ impl Installer {
 	/// shows as missing again.
 	pub fn refresh(&self, paths: &Paths) {
 		for (part, state) in self.states.lock().unwrap().iter_mut() {
-			if matches!(state, State::Installed | State::Missing) {
+			if matches!(state, State::Installed | State::Missing | State::Failed(_)) {
 				*state = match part.installed(paths) {
 					true => State::Installed,
+					false if matches!(state, State::Failed(_)) => continue,
 					false => State::Missing,
 				};
 			}
@@ -304,45 +318,90 @@ impl Installer {
 			.lock()
 			.unwrap()
 			.iter()
-			.any(|(_, s)| matches!(s, State::Queued | State::Downloading(_)))
+			.any(|(_, s)| matches!(s, State::Queued | State::Downloading(_) | State::Preparing))
 	}
 
 	/// Downloads every part that isn't installed; `changed` is called on progress.
-	pub fn install_missing(&self, paths: &Paths, changed: impl Fn() + Send + 'static) {
+	pub fn install_missing(&self, paths: &Paths, changed: impl Fn() + Send + Sync + 'static) {
+		self.install_parts(paths, &Part::ALL, changed);
+	}
+
+	/// Installs only the requested missing/failed parts. An active batch is never duplicated.
+	pub fn install_parts(
+		&self,
+		paths: &Paths,
+		parts: &[Part],
+		changed: impl Fn() + Send + Sync + 'static,
+	) {
+		let paths = paths.clone();
+		self.run(parts, changed, move |part, progress| {
+			part.install(&paths, progress)
+		});
+	}
+
+	fn run(
+		&self,
+		parts: &[Part],
+		changed: impl Fn() + Send + Sync + 'static,
+		install: impl Fn(Part, &dyn Fn(State)) -> anyhow::Result<()> + Send + Sync + 'static,
+	) {
 		let todo: Vec<Part> = {
 			let mut states = self.states.lock().unwrap();
+			if states
+				.iter()
+				.any(|(_, s)| matches!(s, State::Queued | State::Downloading(_) | State::Preparing))
+			{
+				return;
+			}
 			states
 				.iter_mut()
-				.filter(|(_, s)| matches!(s, State::Missing | State::Failed(_)))
+				.filter(|(p, s)| {
+					parts.contains(p) && matches!(s, State::Missing | State::Failed(_))
+				})
 				.map(|(p, s)| {
 					*s = State::Queued;
 					*p
 				})
 				.collect()
 		};
-		let (states, paths) = (self.states.clone(), paths.clone());
-		std::thread::spawn(move || {
-			let set = |part: Part, state: State| {
-				if let Some(entry) = states.lock().unwrap().iter_mut().find(|(p, _)| *p == part) {
-					entry.1 = state;
+		let workers = todo.len().min(2);
+		let todo = Arc::new(Mutex::new(VecDeque::from(todo)));
+		let changed = Arc::new(changed);
+		let install = Arc::new(install);
+		for _ in 0..workers {
+			let (states, todo, changed, install) = (
+				self.states.clone(),
+				todo.clone(),
+				changed.clone(),
+				install.clone(),
+			);
+			std::thread::spawn(move || {
+				let set = |part: Part, state: State| {
+					if let Some(entry) = states.lock().unwrap().iter_mut().find(|(p, _)| *p == part)
+					{
+						entry.1 = state;
+					}
+					changed();
+				};
+				loop {
+					let Some(part) = todo.lock().unwrap().pop_front() else {
+						break;
+					};
+					set(part, State::Downloading(0.0));
+					let result = install(part, &|state| set(part, state));
+					set(
+						part,
+						match result {
+							Ok(()) => State::Installed,
+							Err(e) => {
+								tracing::error!("installing {}: {e:#}", part.name());
+								State::Failed(format!("{e:#}"))
+							}
+						},
+					);
 				}
-				changed();
-			};
-			for part in todo {
-				set(part, State::Downloading(0.0));
-				let result = part.install(&paths, &|f| set(part, State::Downloading(f)));
-				set(
-					part,
-					match result {
-						Ok(()) => State::Installed,
-						Err(e) => {
-							tracing::error!("installing {}: {e:#}", part.name());
-							State::Failed(format!("{e:#}"))
-						}
-					},
-				);
-			}
-		});
+			});
+		}
 	}
 }
 
@@ -478,6 +537,122 @@ fn install_espeak(data: &Path, msi_bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[test]
+fn selected_install_keeps_optional_parts_missing_and_preparation_busy() {
+	use std::sync::mpsc;
+	let installer = Installer {
+		states: Arc::new(Mutex::new(Part::ALL.map(|p| (p, State::Missing)).to_vec())),
+	};
+	let (started_tx, started_rx) = mpsc::channel();
+	let (release_tx, release_rx) = mpsc::channel();
+	let release_rx = Mutex::new(release_rx);
+	let (changed_tx, changed_rx) = mpsc::channel();
+	installer.run(
+		&[Part::Speech, Part::Speech],
+		move || {
+			let _ = changed_tx.send(());
+		},
+		move |part, progress| {
+			assert_eq!(part, Part::Speech);
+			progress(State::Preparing);
+			started_tx.send(()).unwrap();
+			release_rx
+				.lock()
+				.unwrap()
+				.recv_timeout(Duration::from_secs(3))
+				.unwrap();
+			Ok(())
+		},
+	);
+	started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	assert!(installer.busy());
+	assert_eq!(installer.state(Part::Speech), State::Preparing);
+	for part in [Part::Vad, Part::Voice, Part::Espeak] {
+		assert_eq!(installer.state(part), State::Missing);
+	}
+	release_tx.send(()).unwrap();
+	while installer.busy() {
+		changed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	}
+	assert_eq!(installer.state(Part::Speech), State::Installed);
+	assert!(started_rx.try_recv().is_err());
+}
+
+#[test]
+fn parallel_installs_are_bounded_isolate_failures_and_retry_selected_parts() {
+	use std::sync::{
+		atomic::{AtomicUsize, Ordering},
+		mpsc,
+	};
+	let installer = Installer {
+		states: Arc::new(Mutex::new(Part::ALL.map(|p| (p, State::Missing)).to_vec())),
+	};
+	let (started_tx, started_rx) = mpsc::channel();
+	let (release_tx, release_rx) = mpsc::channel();
+	let release_rx = Mutex::new(release_rx);
+	let (changed_tx, changed_rx) = mpsc::channel();
+	let active = Arc::new(AtomicUsize::new(0));
+	let maximum = Arc::new(AtomicUsize::new(0));
+	let (running, peak) = (active.clone(), maximum.clone());
+	let notify = changed_tx.clone();
+	installer.run(
+		&Part::ALL,
+		move || {
+			let _ = notify.send(());
+		},
+		move |part, progress| {
+			let count = running.fetch_add(1, Ordering::SeqCst) + 1;
+			peak.fetch_max(count, Ordering::SeqCst);
+			started_tx.send(part).unwrap();
+			release_rx
+				.lock()
+				.unwrap()
+				.recv_timeout(Duration::from_secs(3))
+				.unwrap();
+			progress(State::Preparing);
+			running.fetch_sub(1, Ordering::SeqCst);
+			if part == Part::Voice {
+				bail!("test download failure")
+			}
+			Ok(())
+		},
+	);
+	let first = started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	let second = started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	assert_ne!(first, second);
+	assert_eq!(active.load(Ordering::SeqCst), 2);
+	installer.run(
+		&Part::ALL,
+		|| {},
+		|_, _| panic!("must not start a duplicate batch"),
+	);
+	for _ in 0..4 {
+		release_tx.send(()).unwrap();
+	}
+	while installer.busy() {
+		changed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	}
+	assert_eq!(maximum.load(Ordering::SeqCst), 2);
+	assert!(matches!(installer.state(Part::Voice), State::Failed(_)));
+	for part in [Part::Speech, Part::Vad, Part::Espeak] {
+		assert_eq!(installer.state(part), State::Installed);
+	}
+	installer.run(
+		&[Part::Voice],
+		move || {
+			let _ = changed_tx.send(());
+		},
+		|part, _| {
+			assert_eq!(part, Part::Voice);
+			Ok(())
+		},
+	);
+	while installer.busy() {
+		changed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+	}
+	assert_eq!(installer.state(Part::Voice), State::Installed);
+}
+
+#[test]
 #[ignore = "needs downloaded GPU models; prepares their weight-only INT8 variants"]
 fn prepares_downloaded_gpu_models() {
 	let mut paths = Paths::new(data_dir().unwrap());
@@ -488,8 +663,11 @@ fn prepares_downloaded_gpu_models() {
 				.iter()
 				.all(|(source, _)| source.is_file())
 		);
-		part.install(&paths, &|_| {
-			panic!("existing GPU sources must not be downloaded again")
+		part.install(&paths, &|state| {
+			assert!(
+				matches!(state, State::Preparing),
+				"existing GPU sources must not be downloaded again"
+			)
 		})
 		.unwrap();
 		assert!(part.installed(&paths));

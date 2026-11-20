@@ -56,27 +56,35 @@ eSpeak NG comes from your system packages. Downloads are saved under
 
 ## First start
 
-On first start, poibox asks to download its speech and voice models (about
-630 MB). Select **Download components**. Subsequently, run `cargo run --release`
-from the `poibox` folder.
+On first start, poibox opens **Downloads**. Choose CPU or GPU processing,
+then select **Install required components**. Text-only use needs about 483 MB
+in CPU mode. Voice components are optional until speech synthesis is enabled.
+Two components install in parallel; each shows its download or preparation
+progress. You can switch views while installation continues. Failed components
+can be retried individually without reinstalling successful ones.
+
+Subsequently, run `cargo run --release` from the `poibox` folder.
 
 ## Use
 
 1. In VRChat, turn on OSC (Action Menu → Options → OSC).
-2. Select a recording device, then select **Start listening** to begin.
-   Under **Recording device**, adjust **Input gain** (-20 to +30 dB), or enable
+2. In **Recording**, select a recording device, then select **Start listening**
+   in the header. The primary action stays available in every view.
+   Adjust **Input gain** (-20 to +30 dB), or enable
    **Automatic input gain** to maintain a consistent recording level.
    Both settings can change while listening and are remembered. Automatic gain
    overrides the manual setting; 0 dB with automatic gain off preserves the
    original recording level. These controls affect poibox's speech recognition.
    **Device input level** shows the incoming peak level before gain while
    listening. Its color indicates when the input approaches the digital limit.
-   The indicator above the preview shows **Listening** when speech is detected,
+   **Live** shows the chatbox preview, device level and session summary. Copy
+   recognized text or clear the local preview using the buttons below it.
+   The activity indicator shows **Listening** when speech is detected,
    **Processing** with the current loading, transcription or voice synthesis
    stage, and **Waiting** with the reason when idle or recording is inactive.
 3. Under **Output**, enable chatbox output, speech synthesis, or both.
-   For voice, select **Enable speech synthesis**, then
-   **Route synthesized speech to VRChat**.
+   For voice, select **Enable speech synthesis**, then choose
+   **VRChat recording device** as the destination.
    On Linux, start listening and select **poibox Recording Device** as the
    VRChat audio input. poibox creates and connects the virtual recording device;
    it remains available between listening runs until you disable direct output
@@ -104,15 +112,15 @@ from the `poibox` folder.
    The preview models VRChat's default bubble with word wrapping and a nine-line
    display limit. It shares the outgoing text's 144-character budget and shows
    the newest text that fits; emoji can count as two characters.
-4. Under **Recording activation**, enable **Activate recording when a controller
-   is near the headset** to use controller proximity in SteamVR. Disable this
-   setting for continuous recording.
+4. In **Recording → Recording activation**, choose **Controller near headset**
+   to use controller proximity in SteamVR, or **Continuous recording** to keep
+   recording without a controller gesture.
 
 Settings are remembered between runs.
 
 ## Optional GPU acceleration
 
-**GPU acceleration (all models)** under Output is off by default. It uses
+**GPU acceleration** under **Downloads → Processing** is off by default. It uses
 WebGPU: Vulkan on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
 Stop listening to change it. Downloads prepares separate GPU models with
 8-bit matrix weights, keeping Parakeet and Kokoro accelerated. It downloads
@@ -130,7 +138,7 @@ Linux needs a working Vulkan driver and loader; Windows needs a DirectX 12
 driver. See the [WebGPU runtime documentation](https://onnxruntime.ai/docs/execution-providers/WebGPU-ExecutionProvider.html).
 
 Launch the executable at the location printed by the helper. Keep its shared
-libraries or DLLs and accompanying licenses beside it. Enable **GPU acceleration
-(all models)**, then install any missing models through Downloads.
-A normal `cargo run --release` builds the CPU version again. The GPU checkbox
+libraries or DLLs and accompanying licenses beside it. Select **GPU acceleration**,
+then install any missing models through Downloads.
+A normal `cargo run --release` builds the CPU version again. The GPU option
 is disabled in CPU-only builds, and older settings continue to use the CPU.

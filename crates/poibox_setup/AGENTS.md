@@ -18,8 +18,15 @@ Downloads what poibox needs into the data folder
   Existing source downloads are converted without downloading again. Original
   files stay available as references; GPU installation requires all Q8 outputs.
   `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
-- `Installer::install_missing` runs on a background thread, one part at a
-  time; the UI polls `states()`.
+- `Installer::install_parts` queues a selected subset with two workers; the
+  compatibility `install_missing` entry point requests all parts. A shared
+  queue bounds active installations to two, deduplicates selected parts and
+  rejects a second batch while one is active. Each failure is isolated.
+  Callbacks are `Send + Sync`; worker locks cover state/queue updates only,
+  never installation I/O.
+  `Preparing` covers verification/install/conversion and counts as busy.
+  Unit tests use barriers/channels to prove overlap, bounds, selection, failure
+  isolation and retry without network downloads.
 - Every download is checked against a pinned SHA-256 (`Part::sha256`) before
   it is used; the archive is unpacked to a `.partial` folder first and only
   renamed once the hash matches. Updating a URL means updating its hash.

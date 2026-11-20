@@ -9,7 +9,7 @@ pub const MAUVE: Color32 = Color32::from_rgb(0xcb, 0xa6, 0xf7);
 pub const GREEN: Color32 = Color32::from_rgb(0xa6, 0xe3, 0xa1);
 pub const RED: Color32 = Color32::from_rgb(0xf3, 0x8b, 0xa8);
 pub const PEACH: Color32 = Color32::from_rgb(0xfa, 0xb3, 0x87);
-const TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xf4);
+pub const TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xf4);
 pub const OVERLAY0: Color32 = Color32::from_rgb(0x6c, 0x70, 0x86);
 /// Text on accent-filled buttons.
 pub const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1b);
@@ -17,9 +17,9 @@ pub const CHATBOX_FONT: &str = "Noto Sans";
 const OVERLAY1: Color32 = Color32::from_rgb(0x7f, 0x84, 0x9c);
 const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5b, 0x70);
 const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5a);
-const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
-const BASE: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x2e);
-const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
+pub const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
+pub const BASE: Color32 = Color32::from_rgb(0x1e, 0x1e, 0x2e);
+pub const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
 
 pub fn apply(ctx: &egui::Context) {
 	fonts(ctx);
@@ -58,6 +58,20 @@ pub fn apply(ctx: &egui::Context) {
 
 	ctx.set_theme(egui::ThemePreference::Dark);
 	ctx.set_visuals_of(egui::Theme::Dark, v);
+	ctx.all_styles_mut(|style| {
+		style.spacing.item_spacing = egui::vec2(10.0, 9.0);
+		style.spacing.button_padding = egui::vec2(12.0, 7.0);
+		style.spacing.interact_size.y = 28.0;
+		style
+			.text_styles
+			.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+		style
+			.text_styles
+			.insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
+		style
+			.text_styles
+			.insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+	});
 }
 
 /// Embedded IBM Plex for the UI and Noto Sans for the chatbox preview (SIL OFL,

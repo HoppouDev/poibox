@@ -2,7 +2,9 @@
 
 The egui window and the glue between the other crates. Binary: `poibox`.
 
-- `main.rs`: `App` holds the UI state. `start()` loads the models on a worker
+- `main.rs`: `App` owns settings, audio/model workers and live state.
+  `ui.rs` renders Live, Recording, Output and Downloads views.
+  `start()` loads the models on a worker
   thread (seconds) and hands back a `poibox_stt::Listener` over a channel;
   `poll()` picks it up each frame. Dropping the listener stops everything,
   including the `poibox_tts::Playback` moved into its callback.
@@ -51,17 +53,24 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - `config.rs`: `Config` saved as TOML in `dirs::config_dir()/poibox`.
   `#[serde(default)]`, so new fields need a default, not a migration. Saved
   only when changed and no pointer button is down (slider drags).
-- Downloads: `setup_window()` is a second native window (immediate viewport)
-  driven by `poibox_setup::Installer`. It opens on launch when the parts the
-  current settings need are missing; Start is replaced by a download button
-  until they are.
+- Downloads is integrated into the main window and selected on launch when
+  required parts are missing. The header action stays visible on every page;
+  missing models/devices/outputs lead to their settings instead of starting.
+  Required downloads follow enabled outputs; voice files stay optional for
+  text-only use. Per-component failures can be retried independently. Preparing
+  is distinct from Downloading. Page switches never cancel installation.
+  CPU/GPU selection lives here and remains locked while listening/installing.
 - `pick()` falls back to the first device; only an empty saved name (first
   run) is replaced, so an unplugged device stays remembered.
-- The Installer's states are rechecked against the disk while the downloads
-  window is open and when Start is pressed.
-- Rows with a control beside a full-width one (recording device and refresh,
-  distance slider and value) use a right-to-left layout so the wide one takes exactly
-  what's left. A guessed width that overflows widens every card after it.
+- Installer states are rechecked on entering Downloads, on explicit refresh,
+  and when Start is pressed; do not poll the filesystem on each UI frame.
+- Desktop views use two columns above 740 points; compact views stack cards.
+  Slider/value rows use a fixed-height right-to-left allocation so the slider
+  gets the remaining width without consuming the card's remaining height.
+- The preview stays on the main background, preserving its own VRChat bubble.
+  Input/download tracks share a 6-point rounded outline with a clipped fill:
+  the moving edge stays flat and zero draws no colored cap. No animations or
+  additional meter polling threads are used. Footer/navigation stay fixed.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
 - `theme.rs`: Catppuccin Mocha with a mauve accent, set by hand because
@@ -81,7 +90,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   user opacity/size settings, perspective and fade timing aren't simulated.
 - Icons are Lucide SVGs via `egui-lucide`; they need
   `egui_extras::install_image_loaders` (done in `main`).
-- `ui()` repaints every 100 ms while running (hand status), else every 1 s.
+- `ui()` repaints every 100 ms while running or installing, else every 1 s.
+  Download progress repaint requests are coalesced to the same cadence.
 - UI terminology uses Recording device and Playback device. The Linux virtual
   input is named `poibox Recording Device`; its underlying node name is unchanged.
   Saved setting keys remain unchanged when labels or prompts are revised.
