@@ -1,6 +1,7 @@
 //! Audio capture and speech recognition: Silero VAD splits speech into
 //! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
 
+mod audio;
 mod gain;
 pub use gain::InputGain;
 
@@ -119,14 +120,35 @@ pub fn start(
 		RATE => None,
 		rate => Some(LinearResampler::create(rate, RATE).context("failed to create resampler")?),
 	};
-	let (tx, rx) = mpsc::channel::<Vec<f32>>();
+	let (tx, rx) = mpsc::channel::<(Vec<f32>, bool)>();
 	let error = Arc::new(Mutex::new(None));
 	let input_peak = Arc::new(AtomicU32::new(0));
 
 	let stream = match supported.sample_format() {
-		SampleFormat::F32 => build::<f32>(&device, &config, tx, error.clone(), input_peak.clone())?,
-		SampleFormat::I16 => build::<i16>(&device, &config, tx, error.clone(), input_peak.clone())?,
-		SampleFormat::U16 => build::<u16>(&device, &config, tx, error.clone(), input_peak.clone())?,
+		SampleFormat::F32 => build::<f32>(
+			&device,
+			&config,
+			tx,
+			error.clone(),
+			input_peak.clone(),
+			open,
+		)?,
+		SampleFormat::I16 => build::<i16>(
+			&device,
+			&config,
+			tx,
+			error.clone(),
+			input_peak.clone(),
+			open,
+		)?,
+		SampleFormat::U16 => build::<u16>(
+			&device,
+			&config,
+			tx,
+			error.clone(),
+			input_peak.clone(),
+			open,
+		)?,
 		other => return Err(anyhow!("unsupported sample format {other}")),
 	};
 	stream.play()?;
@@ -136,8 +158,7 @@ pub fn start(
 	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
 		let mut processor = gain::GainProcessor::default();
-		let chunks = rx.into_iter().map(|mut c| {
-			let active = open();
+		let chunks = rx.into_iter().map(|(mut c, active)| {
 			if !active {
 				c.fill(0.0);
 			}
@@ -182,6 +203,9 @@ fn transcribe(
 	on_activity: impl Fn(Activity),
 ) {
 	let mut emit = |samples: &[f32], is_final: bool| {
+		if samples.is_empty() {
+			return;
+		}
 		on_activity(Activity::Processing(if is_final {
 			"Generating final transcription"
 		} else {
@@ -193,31 +217,40 @@ fn transcribe(
 		}
 	};
 	on_activity(Activity::Waiting);
-	// Speech heard so far in the current utterance, for live text.
-	let mut speech = Vec::new();
+	let mut audio = audio::Audio::default();
+	let mut speech_start = None;
 	let mut since_partial = 0;
-	let drain = |emit: &mut dyn FnMut(&[f32], bool), speech: &mut Vec<f32>| {
+	let drain = |emit: &mut dyn FnMut(&[f32], bool), audio: &mut audio::Audio| {
+		let mut finished = false;
 		while let Some(segment) = vad.front() {
 			vad.pop();
-			speech.clear();
-			emit(segment.samples(), true);
+			emit(
+				&audio.finish(segment.start().max(0) as usize, segment.samples().len()),
+				true,
+			);
+			finished = true;
 		}
+		finished
 	};
 	for chunk in chunks {
+		audio.push(&chunk);
 		vad.accept_waveform(&chunk);
+		if drain(&mut emit, &mut audio) {
+			speech_start = None;
+			since_partial = 0;
+		}
 		if vad.detected() {
-			speech.extend_from_slice(&chunk);
+			let start = *speech_start.get_or_insert_with(|| audio.onset());
 			since_partial += chunk.len();
 			if since_partial >= PARTIAL_EVERY {
 				since_partial = 0;
-				emit(&speech, false);
+				emit(&audio.interim(start), false);
 			}
 		} else {
 			// Detection ended; a blip too short for a segment must not leak into the next one.
 			since_partial = 0;
-			speech.clear();
+			speech_start = None;
 		}
-		drain(&mut emit, &mut speech);
 		on_activity(if vad.detected() {
 			Activity::Listening
 		} else {
@@ -225,7 +258,7 @@ fn transcribe(
 		});
 	}
 	vad.flush();
-	drain(&mut emit, &mut speech);
+	drain(&mut emit, &mut audio);
 	on_activity(Activity::Waiting);
 }
 
@@ -321,9 +354,10 @@ fn fixes_hoppou() {
 fn build<T>(
 	device: &cpal::Device,
 	config: &cpal::StreamConfig,
-	tx: mpsc::Sender<Vec<f32>>,
+	tx: mpsc::Sender<(Vec<f32>, bool)>,
 	error: Arc<Mutex<Option<String>>>,
 	input_peak: Arc<AtomicU32>,
+	open: impl Fn() -> bool + Send + 'static,
 ) -> anyhow::Result<cpal::Stream>
 where
 	T: SizedSample,
@@ -333,11 +367,7 @@ where
 	Ok(device.build_input_stream::<T, _, _>(
 		*config,
 		move |data: &[T], _| {
-			// Downmix to mono; resampling to 16 kHz happens on the transcription thread.
-			let (mono, peak) = downmix(data, channels);
-			// Positive float bits sort numerically. Publish once per buffer, without locks.
-			input_peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
-			let _ = tx.send(mono);
+			let _ = tx.send(capture(data, channels, &open, &input_peak));
 		},
 		move |e| {
 			// A dropped or late buffer under load is a glitch, not a dead stream.
@@ -349,6 +379,23 @@ where
 		},
 		None,
 	)?)
+}
+
+fn capture<T>(
+	data: &[T],
+	channels: usize,
+	open: impl FnOnce() -> bool,
+	peak: &AtomicU32,
+) -> (Vec<f32>, bool)
+where
+	T: SizedSample,
+	f32: FromSample<T>,
+{
+	// Gate state belongs to capture time, even when recognition is processing older audio.
+	let active = open();
+	let (mono, level) = downmix(data, channels);
+	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
+	(mono, active)
 }
 
 fn downmix<T>(data: &[T], channels: usize) -> (Vec<f32>, f32)
@@ -366,6 +413,21 @@ where
 		})
 		.collect();
 	(mono, peak.min(1.0))
+}
+
+#[test]
+fn gate_state_is_kept_with_audio_while_recognition_is_busy() {
+	let gate = AtomicBool::new(true);
+	let peak = AtomicU32::new(0);
+	let (tx, rx) = mpsc::channel();
+	let open = || gate.load(Ordering::Relaxed);
+	tx.send(capture(&[0.25_f32], 1, open, &peak)).unwrap();
+	gate.store(false, Ordering::Relaxed);
+	tx.send(capture(&[0.5_f32], 1, open, &peak)).unwrap();
+	gate.store(true, Ordering::Relaxed);
+	assert_eq!(rx.recv().unwrap(), (vec![0.25], true));
+	assert_eq!(rx.recv().unwrap(), (vec![0.5], false));
+	assert_eq!(f32::from_bits(peak.load(Ordering::Relaxed)), 0.5);
 }
 
 #[test]
@@ -487,10 +549,12 @@ fn captures_from_pipewire_default() {
 		tx,
 		error.clone(),
 		input_peak.clone(),
+		|| true,
 	)
 	.unwrap();
 	stream.play().unwrap();
-	let captured = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+	let (captured, active) = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+	assert!(active);
 	assert!(!captured.is_empty());
 	assert!(error.lock().unwrap().is_none());
 	let level = f32::from_bits(input_peak.load(Ordering::Relaxed));
@@ -564,5 +628,75 @@ fn transcribes_test_wav() {
 			"gain {settings:?}: heard {heard:?}"
 		);
 		assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
+	}
+}
+
+/// Compare VAD boundaries with the complete recording, without capture or output.
+#[test]
+#[ignore = "needs models, POIBOX_TEST_WAV and POIBOX_TEST_OPENING (the repeated opening word)"]
+fn preserves_recorded_sentence_openings() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
+	let wave = sherpa_onnx::Wave::read(&std::env::var("POIBOX_TEST_WAV").unwrap()).unwrap();
+	assert_eq!(wave.sample_rate(), RATE);
+	let reference = decode(&recognizer, wave.samples());
+	let words = |text: &str| {
+		text.split_whitespace()
+			.map(|w| {
+				// Count retained opening words, allowing decoder contraction changes.
+				w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+					.split('\'')
+					.next()
+					.unwrap()
+					.to_lowercase()
+			})
+			.collect::<Vec<_>>()
+	};
+	let opening = std::env::var("POIBOX_TEST_OPENING").unwrap();
+	let opening = words(&opening);
+	let first = opening.first().expect("specify the repeated opening word");
+	let reference_words = words(&reference);
+	let expected = reference_words.iter().filter(|word| *word == first).count();
+	assert!(
+		expected > 0,
+		"opening word missing from full recording: {reference}"
+	);
+	for chunk in [85, RATE as usize / 10] {
+		for automatic in [false, true] {
+			let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+			let mut processor = gain::GainProcessor::default();
+			let chunks = wave
+				.samples()
+				.chunks(chunk)
+				.map(<[f32]>::to_vec)
+				.chain(std::iter::repeat_n(
+					vec![0.0; chunk],
+					RATE as usize * 2 / chunk,
+				))
+				.map(|mut samples| {
+					processor.process(&mut samples, InputGain { automatic, db: 0.0 });
+					samples
+				});
+			let mut heard = Vec::new();
+			transcribe(
+				&recognizer,
+				&vad,
+				chunks,
+				|text, final_| {
+					if final_ {
+						heard.push(text);
+					}
+				},
+				|_| {},
+			);
+			let text = heard.join(" ");
+			println!("chunk={chunk}, automatic={automatic}: {text}");
+			assert!(
+				words(&text).iter().filter(|word| *word == first).count() >= expected,
+				"sentence openings missing: full={reference:?}, segmented={text:?}"
+			);
+		}
 	}
 }

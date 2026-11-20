@@ -29,9 +29,16 @@ Audio capture and speech recognition with sherpa-onnx.
   an ignored live-audio test that needs no models.
   While speech is detected the buffer is re-decoded every 1.5 s for
   partials; a VAD segment end gives the final.
+- `audio.rs` retains at most 30 seconds of processed audio, adding 800 ms
+  before and 300 ms after native VAD segments. Context stops at previously
+  emitted audio so neighboring segments cannot repeat it. Interim decoding
+  includes onset history too. Trailing context uses silence already observed
+  by VAD, adding no endpoint delay. Tests cover bounds, overlaps and flushes.
 - `silero_vad.onnx` must sit next to the model directory.
 - `open()` false replaces audio with silence (push to talk), which also ends
-  the current sentence.
+  the current sentence. The lock-free gate is sampled on the capture callback
+  and queued with each buffer, so later hand movement cannot erase speech
+  waiting behind model inference. The raw input meter remains ungated.
 - `gain()` supplies live `InputGain` settings. `gain.rs` runs after resampling,
   before VAD/recognition, on the worker rather than the capture callback. Manual
   gain is bounded to -20..+30 dB. Automatic gain targets -20 dBFS RMS with 10 ms
@@ -46,3 +53,8 @@ Audio capture and speech recognition with sherpa-onnx.
   is reported through `Listener::error()` and the app stops listening.
 - `transcribes_test_wav` is ignored; it uses the model archive's bundled
   `test_wavs/0.wav` and checks the final "old portrait" transcript.
+- Ignored `preserves_recorded_sentence_openings` accepts `POIBOX_TEST_WAV`
+  (a local mono 16 kHz WAV), `POIBOX_TEST_OPENING` (the repeated opening word)
+  and the same provider selector. It compares opening
+  word counts against direct decoding at small/large chunk sizes with manual
+  and automatic gain. Keep private recordings outside the repository.
