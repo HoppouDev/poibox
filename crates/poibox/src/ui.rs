@@ -18,7 +18,7 @@ impl App {
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(12))
 			.show(ui, |ui| {
 				ui.horizontal_wrapped(|ui| {
-					badge(ui, &self.config.compute_device.label(), MAUVE);
+					badge(ui, self.compute_label(), MAUVE);
 					if self.config.hand_to_talk {
 						badge(
 							ui,
@@ -720,14 +720,15 @@ impl App {
 			let previous = self.config.compute_device;
 			ui.add_enabled_ui(!self.running() && !self.installer.busy(), |ui| {
 				egui::ComboBox::from_id_salt("compute device")
-					.selected_text(self.config.compute_device.label())
+					.selected_text(self.compute_label())
 					.width(ui.available_width())
+					.truncate()
 					.show_ui(ui, |ui| {
 						for device in &self.compute_devices {
 							ui.selectable_value(
 								&mut self.config.compute_device,
-								*device,
-								device.label(),
+								device.device,
+								&device.name,
 							);
 						}
 					});
@@ -835,10 +836,7 @@ impl App {
 			"Install once. Downloads continue when you switch views.",
 		);
 		ui.horizontal_wrapped(|ui| {
-			ui.label(format!(
-				"Compute device: {}",
-				self.config.compute_device.label()
-			));
+			ui.label(format!("Compute device: {}", self.compute_label()));
 			if ui.small_button("Compute settings →").clicked() {
 				self.navigate(Page::Compute);
 			}

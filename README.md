@@ -287,9 +287,9 @@ The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
 ## Optional GPU acceleration
 
-Choose a device in **Compute → Compute device**. CPU is the default; GPU
-slots use the runtime’s adapter indices. GPU-capable builds use WebGPU: Vulkan
-on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
+Choose a device in **Compute → Compute device**. CPU is the default; graphics
+adapters appear by their GPU names. GPU-capable builds use WebGPU: Vulkan on
+Linux and Direct3D 12 on Windows, without CUDA or ROCm.
 Stop listening and finish downloads before changing devices. Downloads prepares
 separate GPU models with 8-bit matrix weights, keeping Parakeet and Kokoro
 accelerated. It downloads
@@ -311,8 +311,8 @@ its platform's shipping folder; build caches stay in `target`. Keep its shared
 libraries or DLLs and accompanying licenses beside it. Select a GPU in
 **Compute**, then install any missing models through Downloads.
 A normal `cargo run --release` builds the CPU version again. CPU-only builds
-list CPU as the available compute device. Existing GPU settings migrate to GPU
-adapter 0.
+list CPU as the available compute device. Existing GPU settings retain the
+default graphics adapter.
 
 ## Compute scheduling
 

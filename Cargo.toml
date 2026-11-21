@@ -38,6 +38,7 @@ tracing-subscriber = "0.3.23"
 unicode_font = "0.1.1"
 ureq = "2.12.1"
 vrchat_osc = "3.0.0"
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 poibox_fancify = { path = "crates/poibox_fancify" }
 poibox_osc = { path = "crates/poibox_osc" }
 poibox_setup = { path = "crates/poibox_setup" }

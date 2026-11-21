@@ -38,11 +38,16 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   adapter index). The previous `gpu_acceleration` boolean deserializes through
   a field alias; GPU true becomes adapter 0. Keep selections on CPU-only builds
   so an unavailable saved GPU remains visible and can be changed explicitly.
-- `inference.rs` discovers native WebGPU adapter slots off the UI thread. The
-  selector uses runtime adapter indices, not OS card indices. The native
-  context advertises every GPU but supplies one EP device; the plugin selects
-  the actual physical adapter using `adapterIndex`. Do not infer adapter names
-  from ONNX Runtime's PCI enumeration: Dawn's ordering can differ.
+- `inference.rs` discovers named adapters off the UI thread on startup and
+  refresh. `gpu_names.rs` queries Vulkan names on Linux, using Dawn's stable
+  high-performance ordering; Windows uses DXGI high-performance preference
+  order with the same older-factory fallback as Dawn. Preserve backend indices
+  when excluding software adapters. Duplicate model names receive a suffix.
+- Provider profiles explicitly select Vulkan or D3D12 so discovery and model
+  execution use the same backend. Keep discovery ordering in sync with the
+  pinned WebGPU/Dawn runtime when upgrading it. Never label runtime slots using
+  ONNX Runtime's unrelated PCI/card enumeration order. Missing saved devices
+  are shown as unavailable, with no silent change to a different selection.
 - Each model run owns a temporary provider config until all models are loaded.
   It disables intra/inter-op spinning on CPU and GPU. GPU configs set the adapter
   and batch size 1/4/16 on context zero. Other context IDs require a custom

@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 mod config;
 mod dashboard;
+#[cfg(feature = "gpu")]
+mod gpu_names;
 mod inference;
 mod preview;
 mod scheduling;
@@ -35,8 +37,8 @@ enum Page {
 struct App {
 	devices: Vec<String>,
 	outputs: Vec<String>,
-	compute_devices: Vec<inference::Device>,
-	compute_scan: Option<mpsc::Receiver<anyhow::Result<Vec<inference::Device>>>>,
+	compute_devices: Vec<inference::DeviceInfo>,
+	compute_scan: Option<mpsc::Receiver<anyhow::Result<Vec<inference::DeviceInfo>>>>,
 	compute_error: String,
 	priority_error: String,
 	applied_priority: (i32, scheduling::GpuPriority),
@@ -88,7 +90,7 @@ impl Default for App {
 		let mut app = Self {
 			devices: poibox_stt::input_devices(),
 			outputs: poibox_tts::output_devices(),
-			compute_devices: vec![inference::Device::Cpu],
+			compute_devices: vec![inference::DeviceInfo::cpu()],
 			compute_scan: None,
 			compute_error: String::new(),
 			priority_error,
@@ -134,11 +136,24 @@ impl Default for App {
 		if app.config.output_device.is_empty() {
 			app.config.output_device = app.output().to_owned();
 		}
+		app.scan_compute_devices();
 		app
 	}
 }
 
 impl App {
+	fn compute_label(&self) -> &str {
+		self.compute_devices
+			.iter()
+			.find(|info| info.device == self.config.compute_device)
+			.map(|info| info.name.as_str())
+			.unwrap_or(if self.compute_scan.is_some() {
+				"Discovering GPU…"
+			} else {
+				"Selected GPU unavailable"
+			})
+	}
+
 	fn gpu_restart_needed(&self) -> bool {
 		inference::restart_needed(
 			self.gpu_profile,

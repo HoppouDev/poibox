@@ -7,7 +7,7 @@ license-file.workspace = true
 description = "poibox, speech to VRChat chatbox in a fancy font"
 
 [features]
-gpu = ["sherpa-onnx/shared"]
+gpu = ["sherpa-onnx/shared", "dep:ash", "dep:windows"]
 
 [dependencies]
 anyhow.workspace = true
@@ -32,3 +32,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 tokio.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, optional = true }
