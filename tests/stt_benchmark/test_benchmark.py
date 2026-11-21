@@ -57,7 +57,8 @@ def test_instrumentation_fails_closed_when_source_changes() -> None:
     assert "min_silence_duration: 0.5" in measured
     tts = instrument_tts((ROOT / "crates/poibox_tts/src/lib.rs").read_text())
     assert "bench_metrics::ready(&text)" in tts
-    assert "const PITCH: f32 = 1.25;" in tts
+    assert "speed: 1.0," in tts
+    assert "voice.tts.sample_rate()," in tts
     assert len(OLD) == 40
 
 

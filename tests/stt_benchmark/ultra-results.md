@@ -65,6 +65,8 @@ a limitation of the final pipeline; changing to Ultra did not eliminate it.
 Input levels can now only be adjusted through the system's recording settings.
 The [live report](../dataset/results/20261121-ultra-live-no-gain/report.md) includes
 every stage average, captured/generated WAVs and timing endpoints.
+Those synthesis timings precede removal of the TTS pitch adjustment; they do not
+measure the current natural-speed synthesis path. STT WER is unaffected.
 
 ## Artifacts and reproduction
 

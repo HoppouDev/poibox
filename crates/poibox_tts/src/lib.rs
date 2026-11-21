@@ -1,4 +1,4 @@
-//! Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
+//! Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
 mod espeak;
 mod vrchat;
@@ -21,10 +21,6 @@ use sherpa_onnx::{
 
 /// `af_bella` in kokoro-multi-lang-v1_0.
 const VOICE: i32 = 2;
-
-/// Pitch factor: speech is generated this much slower, then played this much
-/// faster, so it keeps its pace but sounds higher (1.25 is about 4 semitones).
-const PITCH: f32 = 1.25;
 
 /// Pronunciations missing from Kokoro's US English lexicon.
 const EXTRA_LEXICON: [(&str, &str); 2] = [("hoppou", "hˈɑpO"), ("hoppous", "hˈɑpOz")];
@@ -104,12 +100,9 @@ impl Playback {
 				format = ?supported.sample_format(),
 				"speech output initialized"
 			);
-			// Resampling from a rate PITCH times higher than generated plays it back faster.
-			let resampler = LinearResampler::create(
-				(voice.tts.sample_rate() as f32 * PITCH).round() as i32,
-				config.sample_rate as i32,
-			)
-			.context("failed to create resampler")?;
+			let resampler =
+				LinearResampler::create(voice.tts.sample_rate(), config.sample_rate as i32)
+					.context("failed to create resampler")?;
 			let queue = Arc::new(Mutex::new(VecDeque::new()));
 			let stream = match supported.sample_format() {
 				SampleFormat::F32 => build::<f32>(&device, &config, queue.clone())?,
@@ -135,7 +128,7 @@ impl Playback {
 					"speech synthesis started"
 				);
 				on_stage(Some("Synthesizing speech"));
-				if let Some(audio) = voice.generate(&text, 1.0 / PITCH) {
+				if let Some(audio) = voice.generate(&text) {
 					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
 						let resampling = Instant::now();
 						let samples = resampler.resample(audio.samples(), true);
@@ -246,7 +239,7 @@ impl Voice {
 		})
 	}
 
-	fn generate(&self, text: &str, speed: f32) -> Option<sherpa_onnx::GeneratedAudio> {
+	fn generate(&self, text: &str) -> Option<sherpa_onnx::GeneratedAudio> {
 		let pronunciation = Instant::now();
 		let sentences = self.phonemize(text);
 		let phonemize_ms = pronunciation.elapsed().as_secs_f64() * 1000.;
@@ -255,7 +248,7 @@ impl Voice {
 		}
 		let config = GenerationConfig {
 			sid: VOICE,
-			speed,
+			speed: 1.0,
 			phoneme_codepoints: Some(sentences),
 			..GenerationConfig::default()
 		};
@@ -397,9 +390,9 @@ fn speaks_every_word() {
 			phonemes.chars().filter(|c| c.is_alphabetic()).count() > 4,
 			"{text}"
 		);
-		assert!(voice.generate(text, 1.0).is_some(), "{text}");
+		assert!(voice.generate(text).is_some(), "{text}");
 	}
-	let audio = voice.generate(text, 1.0).unwrap();
+	let audio = voice.generate(text).unwrap();
 	assert!(audio.samples().len() > audio.sample_rate() as usize * 3);
 	let wav = std::env::temp_dir().join("kokoro.wav");
 	assert!(audio.save(&wav.to_string_lossy()));
@@ -417,8 +410,8 @@ fn gpu_speech_matches_cpu_levels() {
 		"Hello from Hoppou.",
 		"The quick brown fox jumps over the lazy dog.",
 	] {
-		let reference = cpu.generate(text, 1.0 / PITCH).unwrap();
-		let actual = gpu.generate(text, 1.0 / PITCH).unwrap();
+		let reference = cpu.generate(text).unwrap();
+		let actual = gpu.generate(text).unwrap();
 		let rms = |samples: &[f32]| {
 			(samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64)
 				.sqrt()
@@ -452,7 +445,7 @@ fn times_short_synthesis() {
 	let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
 	for repeat in 1..=3 {
 		let started = Instant::now();
-		let audio = voice.generate("Hello.", 1.0 / PITCH).unwrap();
+		let audio = voice.generate("Hello.").unwrap();
 		println!(
 			"Hello repeat {repeat}: {:.1} ms, {} samples",
 			started.elapsed().as_secs_f64() * 1000.,

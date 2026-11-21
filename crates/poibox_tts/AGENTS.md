@@ -1,6 +1,6 @@
 # poibox_tts
 
-Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
+Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
 - `Playback::start(model_dir, espeak_dir, device, monitor, provider, on_stage)`
   loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
@@ -23,9 +23,9 @@ Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
   the floating-point CPU reference and quantized GPU model; checking only audio
   length missed this bug.
   It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
-- Voice `VOICE = 2` is `af_bella`. Pitch: generate at `1 / PITCH` speed, then
-  resample as if the rate were `PITCH` times higher, so pace stays normal and
-  pitch rises (1.25 is about 4 semitones).
+- Voice `VOICE = 2` is `af_bella`. Generate at speed 1.0 and resample from
+  Kokoro's actual sample rate to each playback device's rate, preserving the
+  model's natural speed and pitch.
 - sherpa-onnx 2.x dropped espeak-ng, so words missing from the lexicon are
   silently skipped. `Voice::phonemize` therefore builds phonemes itself:
   Kokoro's `lexicon-us-en.txt` plus `EXTRA_LEXICON` first, eSpeak NG for the
