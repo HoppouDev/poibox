@@ -333,3 +333,20 @@ still determines contention. After the GPU has been used, restart poibox to
 change its adapter or batch size. Speech recognition and Kokoro remain on
 the selected GPU. These controls cannot
 guarantee uninterrupted VRChat frame timing.
+
+## Diagnosing delayed speech
+
+For a timing log on Windows, close poibox and launch it from PowerShell:
+
+```powershell
+$env:POIBOX_DIAGNOSTICS = "1"
+& "$env:LOCALAPPDATA\Programs\poibox\poibox.exe"
+```
+
+Reproduce a few slow phrases, then close poibox. Logs are saved in
+`%LOCALAPPDATA%\poibox\logs\diagnostics-*.log`. On Linux, launch with
+`POIBOX_DIAGNOSTICS=1` and find logs in the data folder's `logs` directory.
+Timing logs contain queue delays, pronunciation and model inference durations,
+resampling time, and audio already buffered for playback. Speech text and audio
+are not recorded. The file shows the selected provider and priority settings too.
+Logging is enabled only for launches with this environment variable set.

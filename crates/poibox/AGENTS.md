@@ -157,3 +157,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   or to its bundled loader. Native launches keep `current_exe()` as the fallback.
 - Headless clipboard output uses arboard, retained after copying to preserve
   clipboard ownership. Its errors are logged; no window is created for it.
+- `diagnostics.rs` enables timestamped file logging only when
+  `POIBOX_DIAGNOSTICS=1`. Each process creates a new data-folder
+  `logs/diagnostics-<epoch>-<pid>.log`; existing logs are never truncated.
+  Console logging stays available. Release Windows has no console, so use this
+  file to diagnose remote latency. Startup records selected compute priorities.

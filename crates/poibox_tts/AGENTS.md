@@ -53,3 +53,10 @@ Speaks text with Kokoro (sherpa-onnx), pitched up, on a chosen output device.
   dependency is yanked.
 - `speaks_every_word` is ignored; it needs Kokoro and eSpeak NG in the data
   folder.
+- Each queued utterance has a process-wide ID and enqueue timestamp. INFO
+  diagnostics distinguish synthesis queue wait, phonemization, native Kokoro
+  inference, output resampling and per-output buffered milliseconds. Span IDs
+  correlate concurrent workers without logging speech text/audio. These measure
+  waveform readiness/backlog, not WASAPI presentation or what VRChat hears.
+  `times_short_synthesis` is ignored and generates three "Hello." waveforms
+  without opening any playback device, using `POIBOX_TEST_PROVIDER`.

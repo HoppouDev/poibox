@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 mod config;
 mod dashboard;
+mod diagnostics;
 #[cfg(feature = "gpu")]
 mod gpu_names;
 mod inference;
@@ -82,6 +83,8 @@ impl Default for App {
 			.map(|error| error.to_string())
 			.unwrap_or_default();
 		let applied_priority = (config.cpu_niceness, config.gpu_priority);
+		tracing::info!(cpu_niceness = config.cpu_niceness, gpu_priority = ?config.gpu_priority,
+            device = ?config.compute_device, priority_error, "compute scheduling configured");
 		// shortcut: without a local data folder (never on Windows), use the working directory.
 		let mut paths =
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
@@ -469,6 +472,12 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
 	tracing_subscriber::registry()
 		.with(tracing_subscriber::fmt::layer().compact().without_time())
+		.with(diagnostics::writer().map(|writer| {
+			tracing_subscriber::fmt::layer()
+				.compact()
+				.with_ansi(false)
+				.with_writer(writer)
+		}))
 		.with(
 			Targets::new()
 				.with_default(LevelFilter::INFO)
@@ -476,6 +485,11 @@ fn main() -> eframe::Result {
 				.with_target("vrchat_osc::mdns::utils", LevelFilter::OFF),
 		)
 		.init();
+	tracing::info!(
+		version = env!("CARGO_PKG_VERSION"),
+		platform = std::env::consts::OS,
+		"poibox started"
+	);
 
 	if std::env::args_os().any(|argument| argument == poibox_vr::STARTUP_ARGUMENT) {
 		return dashboard::run_panel_only()

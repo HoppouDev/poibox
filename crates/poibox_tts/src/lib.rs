@@ -7,7 +7,9 @@ pub use vrchat::VrchatOutput;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Instant;
 
 use anyhow::{Context, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -47,7 +49,24 @@ pub fn output_devices() -> Vec<String> {
 /// Speaks queued text until dropped.
 pub struct Playback {
 	_streams: Vec<cpal::Stream>,
-	tx: mpsc::Sender<String>,
+	tx: mpsc::Sender<Utterance>,
+}
+
+struct Utterance {
+	id: u64,
+	text: String,
+	queued: Instant,
+}
+
+impl Utterance {
+	fn new(text: &str) -> Self {
+		static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+		Self {
+			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+			text: text.to_owned(),
+			queued: Instant::now(),
+		}
+	}
 }
 
 impl Playback {
@@ -77,6 +96,14 @@ impl Playback {
 				.with_context(|| format!("Playback device {name:?} was not found."))?;
 			let supported = device.default_output_config()?;
 			let config = supported.config();
+			tracing::info!(
+				output = outputs.len(),
+				backend = ?host.id(),
+				rate = config.sample_rate,
+				channels = config.channels,
+				format = ?supported.sample_format(),
+				"speech output initialized"
+			);
 			// Resampling from a rate PITCH times higher than generated plays it back faster.
 			let resampler = LinearResampler::create(
 				(voice.tts.sample_rate() as f32 * PITCH).round() as i32,
@@ -92,19 +119,39 @@ impl Playback {
 			};
 			stream.play()?;
 			streams.push(stream);
-			outputs.push((resampler, queue));
+			outputs.push((resampler, queue, config.sample_rate));
 		}
 
-		let (tx, rx) = mpsc::channel::<String>();
+		let (tx, rx) = mpsc::channel::<Utterance>();
 		on_stage(None);
 		// Ends once the Playback is dropped and the channel closes.
 		std::thread::spawn(move || {
-			for text in rx {
+			for utterance in rx {
+				let Utterance { id, text, queued } = utterance;
+				let _span = tracing::info_span!("speech", utterance = id).entered();
+				tracing::info!(
+					utterance = id,
+					queue_wait_ms = queued.elapsed().as_secs_f64() * 1000.,
+					"speech synthesis started"
+				);
 				on_stage(Some("Synthesizing speech"));
 				if let Some(audio) = voice.generate(&text, 1.0 / PITCH) {
-					for (resampler, queue) in &outputs {
+					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
+						let resampling = Instant::now();
 						let samples = resampler.resample(audio.samples(), true);
-						queue.lock().unwrap().extend(samples);
+						let resample_ms = resampling.elapsed().as_secs_f64() * 1000.;
+						let mut output = queue.lock().unwrap();
+						let buffered_ms = output.len() as f64 * 1000. / f64::from(*rate);
+						output.extend(samples);
+						drop(output);
+						tracing::info!(
+							utterance = id,
+							output = output_index,
+							resample_ms,
+							buffered_ms,
+							since_queued_ms = queued.elapsed().as_secs_f64() * 1000.,
+							"speech ready for playback"
+						);
 					}
 				}
 				on_stage(None);
@@ -118,7 +165,13 @@ impl Playback {
 
 	/// Queues `text` to be spoken after anything already queued.
 	pub fn say(&self, text: &str) {
-		let _ = self.tx.send(text.to_owned());
+		let utterance = Utterance::new(text);
+		tracing::info!(
+			utterance = utterance.id,
+			characters = text.chars().count(),
+			"speech queued"
+		);
+		let _ = self.tx.send(utterance);
 	}
 }
 
@@ -147,6 +200,12 @@ impl Voice {
 		} else {
 			file("model.q8.onnx")?
 		};
+		tracing::info!(
+			provider = provider.split(':').next().unwrap_or(provider),
+			model = %Path::new(&model).file_name().unwrap_or_default().to_string_lossy(),
+			threads = 2,
+			"loading speech synthesis model"
+		);
 		let config = OfflineTtsConfig {
 			model: OfflineTtsModelConfig {
 				kokoro: OfflineTtsKokoroModelConfig {
@@ -188,7 +247,9 @@ impl Voice {
 	}
 
 	fn generate(&self, text: &str, speed: f32) -> Option<sherpa_onnx::GeneratedAudio> {
+		let pronunciation = Instant::now();
 		let sentences = self.phonemize(text);
+		let phonemize_ms = pronunciation.elapsed().as_secs_f64() * 1000.;
 		if sentences.is_empty() {
 			return None;
 		}
@@ -198,11 +259,19 @@ impl Voice {
 			phoneme_codepoints: Some(sentences),
 			..GenerationConfig::default()
 		};
+		let inference = Instant::now();
 		let audio = self
 			.tts
 			.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>);
+		let inference_ms = inference.elapsed().as_secs_f64() * 1000.;
+		tracing::info!(
+			phonemize_ms,
+			inference_ms,
+			generated_samples = audio.as_ref().map_or(0, |a| a.samples().len()),
+			"speech model finished"
+		);
 		if audio.is_none() {
-			tracing::warn!("text-to-speech failed for {text:?}");
+			tracing::warn!("Speech synthesis returned no audio");
 		}
 		audio
 	}
@@ -371,5 +440,25 @@ fn gpu_speech_matches_cpu_levels() {
 			(0.8..1.25).contains(&level_ratio),
 			"GPU/CPU RMS={level_ratio}, {text}"
 		);
+	}
+}
+
+#[test]
+#[ignore = "needs downloaded Kokoro and eSpeak; generates audio without opening playback devices"]
+fn times_short_synthesis() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
+	for repeat in 1..=3 {
+		let started = Instant::now();
+		let audio = voice.generate("Hello.", 1.0 / PITCH).unwrap();
+		println!(
+			"Hello repeat {repeat}: {:.1} ms, {} samples",
+			started.elapsed().as_secs_f64() * 1000.,
+			audio.samples().len()
+		);
+		assert!(!audio.samples().is_empty());
+		assert!(audio.samples().iter().all(|sample| sample.is_finite()));
 	}
 }
