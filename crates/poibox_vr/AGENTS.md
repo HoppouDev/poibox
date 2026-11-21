@@ -47,3 +47,13 @@ app, so it never starts SteamVR itself). Building needs CMake.
 - Bindgen makes `EVREventType` signed with MSVC but unsigned on Linux, while
   `VREvent_t::eventType` stays `u32`. Normalize it to the generated enum type
   before matching/comparing constants; test fixtures cast back to the field.
+- Controller gating polls before dashboard/startup work. `gate.rs` publishes a
+  lock-free, monotonic 250 ms lease measured from before the pose API call;
+  `near()` closes automatically if the tracking worker stalls. Expiry also
+  discards the previous hysteresis latch. Stop/disconnect closes immediately.
+  Distance requires connected, valid, `Running_OK` HMD/controller poses with
+  finite positions; HMD/invalid controller indices are rejected. Compare raw
+  tracking enum values because the wrapper panics on unknown/fallback results.
+  INFO diagnostics record gate transitions, tracking quality changes, selected
+  controller and measured distance, without audio or speech text. Tests simulate
+  stalls and tracking loss without SteamVR or wall-clock sleeps.

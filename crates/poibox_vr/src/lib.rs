@@ -11,6 +11,7 @@ use openvr::{
 	ApplicationType, TrackedControllerRole, TrackingUniverseOrigin, tracked_device_index,
 };
 
+mod gate;
 mod panel;
 mod startup;
 pub use startup::{STARTUP_ARGUMENT, Startup, StartupStatus};
@@ -28,7 +29,7 @@ const DEAD_AFTER: Duration = Duration::from_secs(10);
 /// Live SteamVR state, updated by a background thread.
 pub struct HandNearHead {
 	connected: AtomicBool,
-	near: AtomicBool,
+	gate: gate::Gate,
 	/// Trigger distance in metres, stored as `f32` bits.
 	distance: AtomicU32,
 	/// Watch the left hand instead of the right.
@@ -46,7 +47,7 @@ impl HandNearHead {
 	pub fn spawn(distance: f32, left: bool) -> Arc<Self> {
 		let state = Arc::new(Self {
 			connected: AtomicBool::new(false),
-			near: AtomicBool::new(false),
+			gate: gate::Gate::new(),
 			distance: AtomicU32::new(distance.to_bits()),
 			left: AtomicBool::new(left),
 			running: AtomicBool::new(true),
@@ -65,7 +66,7 @@ impl HandNearHead {
 					Ok(context) => {
 						watch(&context, &watcher, &graphics);
 						watcher.connected.store(false, Ordering::Relaxed);
-						watcher.near.store(false, Ordering::Relaxed);
+						watcher.gate.close();
 					}
 					Err(e) => tracing::debug!("SteamVR not available: {e}"),
 				}
@@ -95,6 +96,7 @@ impl HandNearHead {
 	/// Release dashboard resources and the single OpenVR context before GUI shutdown.
 	pub fn stop(&self) {
 		self.running.store(false, Ordering::Relaxed);
+		self.gate.close();
 		if let Some(worker) = self.worker.lock().unwrap().take() {
 			worker.thread().unpark();
 			let _ = worker.join();
@@ -106,7 +108,7 @@ impl HandNearHead {
 	}
 
 	pub fn near(&self) -> bool {
-		self.near.load(Ordering::Relaxed)
+		self.running.load(Ordering::Relaxed) && self.gate.near(Instant::now())
 	}
 
 	pub fn set_distance(&self, metres: f32) {
@@ -134,12 +136,72 @@ fn watch(
 	};
 	state.connected.store(true, Ordering::Relaxed);
 	tracing::info!("connected to SteamVR");
-	let mut near = false;
 	let mut head_seen = Instant::now();
 	let mut panel = None;
 	let mut panel_retry = Instant::now() - Duration::from_secs(3);
 	let mut startup_checked = Instant::now() - Duration::from_secs(1);
+	let mut last_tracking = None;
 	while state.running.load(Ordering::Relaxed) {
+		while let Some((info, _)) =
+			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
+		{
+			if let Event::Quit(_) = info.event {
+				state.quit_requested.store(true, Ordering::Relaxed);
+				system.acknowledge_quit_exiting();
+				return;
+			}
+		}
+		// Age the observation from before the OpenVR call, including any delay inside it.
+		let sampled = Instant::now();
+		let poses = system.device_to_absolute_tracking_pose(TrackingUniverseOrigin::Standing, 0.0);
+		let left = state.left.load(Ordering::Relaxed);
+		let role = if left {
+			TrackedControllerRole::LeftHand
+		} else {
+			TrackedControllerRole::RightHand
+		};
+		let index = system.tracked_device_index_for_controller_role(role);
+		let head = &poses[tracked_device_index::HMD.0 as usize];
+		if head.pose_is_valid() {
+			head_seen = Instant::now();
+		} else if head_seen.elapsed() > DEAD_AFTER {
+			tracing::info!("headset not tracked for {DEAD_AFTER:?}; reconnecting to SteamVR");
+			return;
+		}
+		let hand = index
+			.filter(|i| *i != tracked_device_index::HMD)
+			.and_then(|i| poses.get(i.0 as usize));
+		let head_usable = usable_pose(head);
+		let hand_usable = hand.is_some_and(usable_pose);
+		let tracking = (left, index.map(|i| i.0), head_usable, hand_usable);
+		let measured = hand.filter(|_| head_usable && hand_usable).map(|hand| {
+			distance(
+				head.device_to_absolute_tracking(),
+				hand.device_to_absolute_tracking(),
+			)
+		});
+		let trigger = state.distance();
+		let was_near = state.near();
+		let expired = state.gate.expired(Instant::now());
+		let near = measured.is_some_and(|distance| next_near(was_near, trigger, distance));
+		state.gate.update(sampled, near);
+		let active = state.near();
+		if active != was_near || expired || last_tracking != Some(tracking) {
+			tracing::info!(
+				active,
+				left,
+				controller = ?index,
+				distance_cm = ?measured.map(|d| d * 100.),
+				trigger_cm = trigger * 100.,
+				expired,
+				head_usable,
+				hand_usable,
+				head_tracking = head.0.eTrackingResult,
+				hand_tracking = ?hand.map(|p| p.0.eTrackingResult),
+				"controller recording gate updated"
+			);
+		}
+		last_tracking = Some(tracking);
 		if startup_checked.elapsed() >= Duration::from_secs(1) || state.startup.pending() {
 			state.startup.tick(context);
 			startup_checked = Instant::now();
@@ -162,44 +224,21 @@ fn watch(
 			state.panel.disconnected();
 			panel_retry = Instant::now();
 		}
-		while let Some((info, _)) =
-			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
-		{
-			if let Event::Quit(_) = info.event {
-				state.quit_requested.store(true, Ordering::Relaxed);
-				system.acknowledge_quit_exiting();
-				return;
-			}
-		}
-		let poses = system.device_to_absolute_tracking_pose(TrackingUniverseOrigin::Standing, 0.0);
-		let role = match state.left.load(Ordering::Relaxed) {
-			true => TrackedControllerRole::LeftHand,
-			false => TrackedControllerRole::RightHand,
-		};
-		let hand = system.tracked_device_index_for_controller_role(role);
-		let head = &poses[tracked_device_index::HMD.0 as usize];
-		if head.pose_is_valid() {
-			head_seen = Instant::now();
-		} else if head_seen.elapsed() > DEAD_AFTER {
-			tracing::info!("headset not tracked for {DEAD_AFTER:?}; reconnecting to SteamVR");
-			return;
-		}
-		near = match hand.map(|i| &poses[i.0 as usize]) {
-			Some(hand) if hand.pose_is_valid() && head.pose_is_valid() => next_near(
-				near,
-				state.distance(),
-				distance(
-					head.device_to_absolute_tracking(),
-					hand.device_to_absolute_tracking(),
-				),
-			),
-			_ => false,
-		};
-		state.near.store(near, Ordering::Relaxed);
 		if !state.panel.visible() {
 			std::thread::park_timeout(Duration::from_millis(50));
 		}
 	}
+}
+
+// Read the raw enum: older openvr wrappers panic on newer/unknown tracking results.
+fn usable_pose(pose: &openvr::TrackedDevicePose) -> bool {
+	pose.device_is_connected()
+		&& pose.pose_is_valid()
+		&& pose.0.eTrackingResult == openvr_sys::ETrackingResult_TrackingResult_Running_OK
+		&& pose
+			.device_to_absolute_tracking()
+			.iter()
+			.all(|row| row[3].is_finite())
 }
 
 /// Distance between the translation parts of two 3x4 pose matrices.
@@ -211,12 +250,16 @@ fn distance(a: &[[f32; 4]; 3], b: &[[f32; 4]; 3]) -> f32 {
 }
 
 fn next_near(was_near: bool, trigger: f32, distance: f32) -> bool {
-	distance
-		< if was_near {
-			trigger + HYSTERESIS
-		} else {
-			trigger
-		}
+	trigger.is_finite()
+		&& trigger > 0.0
+		&& distance.is_finite()
+		&& distance >= 0.0
+		&& distance
+			< if was_near {
+				trigger + HYSTERESIS
+			} else {
+				trigger
+			}
 }
 
 #[test]
@@ -233,4 +276,33 @@ fn near_has_hysteresis() {
 		]
 	};
 	assert!((distance(&at(0.0), &at(0.5)) - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn ignores_disconnected_and_unreliable_poses_even_when_marked_valid() {
+	let mut pose = openvr::TrackedDevicePose::default();
+	pose.0.bPoseIsValid = true;
+	pose.0.eTrackingResult = openvr_sys::ETrackingResult_TrackingResult_Running_OK;
+	assert!(!usable_pose(&pose));
+	pose.0.bDeviceIsConnected = true;
+	assert!(usable_pose(&pose));
+	pose.0.eTrackingResult = openvr_sys::ETrackingResult_TrackingResult_Running_OutOfRange;
+	assert!(!usable_pose(&pose));
+	pose.0.eTrackingResult = 300; // Rotation-only fallback is not positional tracking.
+	assert!(!usable_pose(&pose));
+	pose.0.eTrackingResult = openvr_sys::ETrackingResult_TrackingResult_Running_OK;
+	pose.0.mDeviceToAbsoluteTracking.m[0][3] = f32::NAN;
+	assert!(!usable_pose(&pose));
+	assert!(!next_near(false, f32::INFINITY, 0.1));
+	assert!(!next_near(true, 0.2, f32::NAN));
+}
+
+#[test]
+fn an_expired_gate_does_not_reopen_using_hysteresis() {
+	let gate = gate::Gate::new();
+	let now = Instant::now();
+	gate.update(now, true);
+	let later = now + Duration::from_millis(300);
+	assert!(!next_near(gate.near(later), 0.2, 0.25));
+	assert!(next_near(gate.near(later), 0.2, 0.15));
 }
