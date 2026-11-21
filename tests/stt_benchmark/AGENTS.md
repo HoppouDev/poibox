@@ -1,0 +1,66 @@
+# Whole-system speech benchmark
+
+Run from the repository root:
+
+- `uv run python -m tests.stt_benchmark dataset --per-split 4`
+- `uv run python -m tests.stt_benchmark run --repeats 2`
+- `uv run pytest tests/stt_benchmark`
+
+Requires Linux PipeWire/pipewire-pulse, pactl, ffmpeg/ffprobe, the downloaded app
+CPU/GPU speech and voice models, and the built WebGPU runtime. Cargo compilation
+runs at nice 10 with two jobs; the benchmarks themselves must run from a normal
+priority shell, not under nice. Highest built-in current priority means nice 0
+and GPU Normal (16 pending dispatches), not elevated/realtime scheduling.
+
+The historical baseline is 8eee5da (November 19, Linux/PipeWire, after Downloads).
+It has no GPU support. Compare its genuine CPU STT/TTS with current CPU and GPU;
+do not present a newly ported historical GPU implementation as an old release.
+The historical engine keeps Parakeet v2 INT8; current runs use Ultra CPU INT8
+or GPU Q8. Model paths are selected in `instrument.speech_directory`.
+
+`instrument.py` exports historical/current source into target/stt-benchmark and
+inserts exact-anchor timing probes. Never alter algorithms or production code to
+make scores improve. It fails if anchors drift. The same source copies compile
+against the workspace's pinned sherpa/CPAL dependencies. Each backend runs in a
+separate process because WebGPU retains a process-wide Dawn context.
+
+The driver calls actual STT start and TTS start/say with app-equivalent final-text
+handoff. It creates private PipeWire sinks and remapped sources, replays dataset
+WAVs in real time, captures through CPAL, and cleans up only its own modules.
+No audio goes to system playback or VRChat and system defaults are checked.
+Synthesis is explicitly enabled; the hand gate is held open so no headset is
+required. VAD, partial decoding and model selection use engine defaults;
+there is no input-gain processing.
+The GUI and OSC path are excluded; chatbox truncation is not ASR accuracy.
+
+Round trip starts on the first dataset frame's CPAL-predicted playback timestamp,
+including any silence in the original file. It ends when all final synthesized
+PCM is resampled and queued. It measures readiness, not the time to listen to the
+whole generated utterance. Startup/model loading is measured separately. Nested
+stage timings overlap and must not be summed. Saves all final/partial events,
+per-call counts/totals, paired accuracy differences and synthesized WAVs. Missing
+speech is a failure/empty output, never a zero-latency success. Model hashes and
+revision/settings are saved. These are short read-speech diagnostics, not proof
+of conversational microphone accuracy; expand the subset for release decisions.
+
+For a focused diagnostic, use `run --quality test-other/quiet --repeats 2`.
+Captured input WAVs and VAD segment/decode lengths distinguish transport loss,
+no detected speech and an empty recognition result. Cleanup guards close output
+streams before removing their private sinks; the parent also removes only that
+child's owned modules on failure/interruption. Result folders preserve the
+selected manifest and exact instrumented sources alongside the measurements.
+
+## Offline WER checks
+
+`uv run python -m tests.stt_benchmark.replay RESULT_DIR` replays the dataset
+through the actual capture/downmix, streaming resampler, Silero VAD and Parakeet
+without audio devices or synthesis. `--gpu` uses the current Q8 model;
+`--model PATH` selects a reference model, and `--manifest PATH` selects a saved
+subset. `--repeats N` defaults to two. One second of pre-roll and three seconds
+of silence follow each recording; VAD resets per clip, with no forced EOF flush.
+
+Each result folder preserves exact generated sources, executable, model/fixture
+hashes, provider settings, jobs, transcripts and every stage's call count and
+average. Accelerated processing times are not microphone-to-speech latency;
+validate final changes with the full private PipeWire benchmark too. Run CPU/GPU
+sequentially at normal CPU priority and GPU Normal (16 dispatches).

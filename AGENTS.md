@@ -122,3 +122,11 @@ Each crate has its own notes:
   plugin’s MSVC runtime imports require the x64 Visual C++ Redistributable.
 - `uv run pytest` checks environment decoding, toolchain-cache invalidation and
   shipping-folder replacement without downloading or compiling.
+
+## Speech regression benchmarks
+
+- `uv run python -m tests.stt_benchmark dataset` downloads transcript-paired
+  LibriSpeech recordings into `tests/dataset` (bulk files are gitignored).
+- `uv run python -m tests.stt_benchmark run` compares historical CPU with current
+  CPU/GPU through real private PipeWire capture and final speech synthesis.
+  See [benchmark notes](tests/stt_benchmark/AGENTS.md) for scope and timings.

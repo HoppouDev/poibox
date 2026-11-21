@@ -1,0 +1,542 @@
+[
+  {
+    "id": "1089-134686-0001-test-clean",
+    "source_id": "1089-134686-0001",
+    "quality": "test-clean",
+    "transcript": "STUFF IT INTO YOU HIS BELLY COUNSELLED HIM",
+    "path": "tests/dataset/audio/1089-134686-0001.wav",
+    "seconds": 3.275,
+    "sha256": "73665231d52bf1074a4c099be4f8d891c1e6382b2ea86473e0780301995de785"
+  },
+  {
+    "id": "1089-134686-0001-quiet",
+    "source_id": "1089-134686-0001",
+    "quality": "test-clean/quiet",
+    "transcript": "STUFF IT INTO YOU HIS BELLY COUNSELLED HIM",
+    "path": "tests/dataset/audio/1089-134686-0001-quiet.wav",
+    "seconds": 3.275,
+    "sha256": "52bfa3e0b1aaa75c576679aea33a3c4c4bbbce70562a2f728df73d493c9e3d2c"
+  },
+  {
+    "id": "1089-134686-0001-noise-15db",
+    "source_id": "1089-134686-0001",
+    "quality": "test-clean/noise-15db",
+    "transcript": "STUFF IT INTO YOU HIS BELLY COUNSELLED HIM",
+    "path": "tests/dataset/audio/1089-134686-0001-noise-15db.wav",
+    "seconds": 3.275,
+    "sha256": "35f099acdd0b4f34b878a41f1aad7b0f26722cef2a0ae9e48b44b2575882c658"
+  },
+  {
+    "id": "1188-133604-0013-test-clean",
+    "source_id": "1188-133604-0013",
+    "quality": "test-clean",
+    "transcript": "IT MUST REMEMBER BE ONE OR THE OTHER",
+    "path": "tests/dataset/audio/1188-133604-0013.wav",
+    "seconds": 3.02,
+    "sha256": "5e4c8c15ebd046af942fa146c98931cf8957cf80af9ba99842443686cc4b4477"
+  },
+  {
+    "id": "1188-133604-0013-quiet",
+    "source_id": "1188-133604-0013",
+    "quality": "test-clean/quiet",
+    "transcript": "IT MUST REMEMBER BE ONE OR THE OTHER",
+    "path": "tests/dataset/audio/1188-133604-0013-quiet.wav",
+    "seconds": 3.02,
+    "sha256": "2c0581cd731bad235fc581a799fb177a3ebee19ca324ef48bccbd7c2f191429e"
+  },
+  {
+    "id": "1188-133604-0013-noise-15db",
+    "source_id": "1188-133604-0013",
+    "quality": "test-clean/noise-15db",
+    "transcript": "IT MUST REMEMBER BE ONE OR THE OTHER",
+    "path": "tests/dataset/audio/1188-133604-0013-noise-15db.wav",
+    "seconds": 3.02,
+    "sha256": "6158ce5fcc09a7741bd9fc61b738e5138bb1a7319d15d02b47f8c925f162e37a"
+  },
+  {
+    "id": "121-121726-0001-test-clean",
+    "source_id": "121-121726-0001",
+    "quality": "test-clean",
+    "transcript": "HARANGUE THE TIRESOME PRODUCT OF A TIRELESS TONGUE",
+    "path": "tests/dataset/audio/121-121726-0001.wav",
+    "seconds": 5.925,
+    "sha256": "28ed499e2cb2aab5b6262149eadfd671f77afc09d667f7d7f8060ddc72a8bc14"
+  },
+  {
+    "id": "121-121726-0001-quiet",
+    "source_id": "121-121726-0001",
+    "quality": "test-clean/quiet",
+    "transcript": "HARANGUE THE TIRESOME PRODUCT OF A TIRELESS TONGUE",
+    "path": "tests/dataset/audio/121-121726-0001-quiet.wav",
+    "seconds": 5.925,
+    "sha256": "69454b038201a66f71e3a8b42d63f0f7358f9fa598b240327f97861a79b96fa5"
+  },
+  {
+    "id": "121-121726-0001-noise-15db",
+    "source_id": "121-121726-0001",
+    "quality": "test-clean/noise-15db",
+    "transcript": "HARANGUE THE TIRESOME PRODUCT OF A TIRELESS TONGUE",
+    "path": "tests/dataset/audio/121-121726-0001-noise-15db.wav",
+    "seconds": 5.925,
+    "sha256": "a42db3fd7bd184aaec7c23433470593c5af265f39c53e0d5adc4176d92c822ff"
+  },
+  {
+    "id": "1221-135766-0002-test-clean",
+    "source_id": "1221-135766-0002",
+    "quality": "test-clean",
+    "transcript": "YET THESE THOUGHTS AFFECTED HESTER PRYNNE LESS WITH HOPE THAN APPREHENSION",
+    "path": "tests/dataset/audio/1221-135766-0002.wav",
+    "seconds": 4.825,
+    "sha256": "95f0b99249ca5c8b3b08442f4b62d65e4cef0536f21d63a1950dea2bea8d33d3"
+  },
+  {
+    "id": "1221-135766-0002-quiet",
+    "source_id": "1221-135766-0002",
+    "quality": "test-clean/quiet",
+    "transcript": "YET THESE THOUGHTS AFFECTED HESTER PRYNNE LESS WITH HOPE THAN APPREHENSION",
+    "path": "tests/dataset/audio/1221-135766-0002-quiet.wav",
+    "seconds": 4.825,
+    "sha256": "bc7e16171a8acafec05d3cfcb991f524275ee20fe120522fbc05b369ff37ed68"
+  },
+  {
+    "id": "1221-135766-0002-noise-15db",
+    "source_id": "1221-135766-0002",
+    "quality": "test-clean/noise-15db",
+    "transcript": "YET THESE THOUGHTS AFFECTED HESTER PRYNNE LESS WITH HOPE THAN APPREHENSION",
+    "path": "tests/dataset/audio/1221-135766-0002-noise-15db.wav",
+    "seconds": 4.825,
+    "sha256": "0fc4aef95f9780f6ed6c4a0fc11332e3ddf0d8da49e1cd166c93dfc2a1bc436f"
+  },
+  {
+    "id": "1284-1180-0003-test-clean",
+    "source_id": "1284-1180-0003",
+    "quality": "test-clean",
+    "transcript": "FOR A LONG TIME HE HAD WISHED TO EXPLORE THE BEAUTIFUL LAND OF OZ IN WHICH THEY LIVED",
+    "path": "tests/dataset/audio/1284-1180-0003.wav",
+    "seconds": 4.835,
+    "sha256": "06a6af35733a1b9a48de33ff093c953b03cb0a8344bcf2bb2ae49214ded9c383"
+  },
+  {
+    "id": "1284-1180-0003-quiet",
+    "source_id": "1284-1180-0003",
+    "quality": "test-clean/quiet",
+    "transcript": "FOR A LONG TIME HE HAD WISHED TO EXPLORE THE BEAUTIFUL LAND OF OZ IN WHICH THEY LIVED",
+    "path": "tests/dataset/audio/1284-1180-0003-quiet.wav",
+    "seconds": 4.835,
+    "sha256": "88c3295dc6a6ca355806013c13b4af3a0efcac1d3ac4b012684890254bbc77e2"
+  },
+  {
+    "id": "1284-1180-0003-noise-15db",
+    "source_id": "1284-1180-0003",
+    "quality": "test-clean/noise-15db",
+    "transcript": "FOR A LONG TIME HE HAD WISHED TO EXPLORE THE BEAUTIFUL LAND OF OZ IN WHICH THEY LIVED",
+    "path": "tests/dataset/audio/1284-1180-0003-noise-15db.wav",
+    "seconds": 4.835,
+    "sha256": "aa50dee5757be6663064951b150ccb4ad84087f0fd8c2ff095d318ca6cd20af7"
+  },
+  {
+    "id": "1320-122612-0005-test-clean",
+    "source_id": "1320-122612-0005",
+    "quality": "test-clean",
+    "transcript": "YET HERE ARE WE WITHIN A SHORT RANGE OF THE SCAROONS AND NOT A SIGN OF A TRAIL HAVE WE CROSSED",
+    "path": "tests/dataset/audio/1320-122612-0005.wav",
+    "seconds": 5.915,
+    "sha256": "33014312e5723b1b9dcfb849aed03ff64584974daa4343a002880f80c0139ec0"
+  },
+  {
+    "id": "1320-122612-0005-quiet",
+    "source_id": "1320-122612-0005",
+    "quality": "test-clean/quiet",
+    "transcript": "YET HERE ARE WE WITHIN A SHORT RANGE OF THE SCAROONS AND NOT A SIGN OF A TRAIL HAVE WE CROSSED",
+    "path": "tests/dataset/audio/1320-122612-0005-quiet.wav",
+    "seconds": 5.915,
+    "sha256": "de604de486ac34e8c11e4d5780eccda4f615c47ecb373b63cc6465637450673a"
+  },
+  {
+    "id": "1320-122612-0005-noise-15db",
+    "source_id": "1320-122612-0005",
+    "quality": "test-clean/noise-15db",
+    "transcript": "YET HERE ARE WE WITHIN A SHORT RANGE OF THE SCAROONS AND NOT A SIGN OF A TRAIL HAVE WE CROSSED",
+    "path": "tests/dataset/audio/1320-122612-0005-noise-15db.wav",
+    "seconds": 5.915,
+    "sha256": "4d19e80cba10b59e90affbf6539214b3fdb19f550e44ccd3fa189e2a9b4360ea"
+  },
+  {
+    "id": "1580-141083-0004-test-clean",
+    "source_id": "1580-141083-0004",
+    "quality": "test-clean",
+    "transcript": "I HAD TO READ IT OVER CAREFULLY AS THE TEXT MUST BE ABSOLUTELY CORRECT",
+    "path": "tests/dataset/audio/1580-141083-0004.wav",
+    "seconds": 4.515,
+    "sha256": "e2a510cddd1dc4358aba0df873e1af838fe1e9b325c41725c9b1cb36a44d0b62"
+  },
+  {
+    "id": "1580-141083-0004-quiet",
+    "source_id": "1580-141083-0004",
+    "quality": "test-clean/quiet",
+    "transcript": "I HAD TO READ IT OVER CAREFULLY AS THE TEXT MUST BE ABSOLUTELY CORRECT",
+    "path": "tests/dataset/audio/1580-141083-0004-quiet.wav",
+    "seconds": 4.515,
+    "sha256": "3aad334457323a0cc3e21da05e2dc2413d7acef05cae14bfe17ce3c8b40eda14"
+  },
+  {
+    "id": "1580-141083-0004-noise-15db",
+    "source_id": "1580-141083-0004",
+    "quality": "test-clean/noise-15db",
+    "transcript": "I HAD TO READ IT OVER CAREFULLY AS THE TEXT MUST BE ABSOLUTELY CORRECT",
+    "path": "tests/dataset/audio/1580-141083-0004-noise-15db.wav",
+    "seconds": 4.515,
+    "sha256": "4eba35fdaec57524119997080d243aa99fa83872097f5062fc71ac247849d849"
+  },
+  {
+    "id": "1995-1826-0002-test-clean",
+    "source_id": "1995-1826-0002",
+    "quality": "test-clean",
+    "transcript": "JOHN TAYLOR WHO HAD SUPPORTED HER THROUGH COLLEGE WAS INTERESTED IN COTTON",
+    "path": "tests/dataset/audio/1995-1826-0002.wav",
+    "seconds": 4.605,
+    "sha256": "77b568b9ee380fdc87144f66557b2fc9184d11da34f2216667dc12accc429188"
+  },
+  {
+    "id": "1995-1826-0002-quiet",
+    "source_id": "1995-1826-0002",
+    "quality": "test-clean/quiet",
+    "transcript": "JOHN TAYLOR WHO HAD SUPPORTED HER THROUGH COLLEGE WAS INTERESTED IN COTTON",
+    "path": "tests/dataset/audio/1995-1826-0002-quiet.wav",
+    "seconds": 4.605,
+    "sha256": "67d7e2ab766c5edef080ab2cb82a50e7139affe8930d49bec0b4507dad531a8a"
+  },
+  {
+    "id": "1995-1826-0002-noise-15db",
+    "source_id": "1995-1826-0002",
+    "quality": "test-clean/noise-15db",
+    "transcript": "JOHN TAYLOR WHO HAD SUPPORTED HER THROUGH COLLEGE WAS INTERESTED IN COTTON",
+    "path": "tests/dataset/audio/1995-1826-0002-noise-15db.wav",
+    "seconds": 4.605,
+    "sha256": "8fe1c5200c1a2a02e72160e05f1f0259bb485608f7b631d3c2de8d620cdb59bd"
+  },
+  {
+    "id": "2094-142345-0004-test-clean",
+    "source_id": "2094-142345-0004",
+    "quality": "test-clean",
+    "transcript": "AND WHAT THROUGH THE LEFT HAND WINDOW",
+    "path": "tests/dataset/audio/2094-142345-0004.wav",
+    "seconds": 2.64,
+    "sha256": "1a8695e69b3f2e259adf8a47c301cdfbe0d3fccb0ef7f61595b9cc79c970e986"
+  },
+  {
+    "id": "2094-142345-0004-quiet",
+    "source_id": "2094-142345-0004",
+    "quality": "test-clean/quiet",
+    "transcript": "AND WHAT THROUGH THE LEFT HAND WINDOW",
+    "path": "tests/dataset/audio/2094-142345-0004-quiet.wav",
+    "seconds": 2.64,
+    "sha256": "f0e3f12dc43d884c6f4208c5cf8da8464e73876580e5a3f113d13852e0e08ef4"
+  },
+  {
+    "id": "2094-142345-0004-noise-15db",
+    "source_id": "2094-142345-0004",
+    "quality": "test-clean/noise-15db",
+    "transcript": "AND WHAT THROUGH THE LEFT HAND WINDOW",
+    "path": "tests/dataset/audio/2094-142345-0004-noise-15db.wav",
+    "seconds": 2.64,
+    "sha256": "e6266a7cd71c24fe7ec0de6cf2ef949653da84111e494847272b781a14a8bb9d"
+  },
+  {
+    "id": "2300-131720-0000-test-clean",
+    "source_id": "2300-131720-0000",
+    "quality": "test-clean",
+    "transcript": "THE PARIS PLANT LIKE THAT AT THE CRYSTAL PALACE WAS A TEMPORARY EXHIBIT",
+    "path": "tests/dataset/audio/2300-131720-0000.wav",
+    "seconds": 5.08,
+    "sha256": "ba171e9f592ef6997e175b150f08363033e144327372c3caa0b3ae8d8df43462"
+  },
+  {
+    "id": "2300-131720-0000-quiet",
+    "source_id": "2300-131720-0000",
+    "quality": "test-clean/quiet",
+    "transcript": "THE PARIS PLANT LIKE THAT AT THE CRYSTAL PALACE WAS A TEMPORARY EXHIBIT",
+    "path": "tests/dataset/audio/2300-131720-0000-quiet.wav",
+    "seconds": 5.08,
+    "sha256": "4e6c1b851b46d3bac944cd0f9328f5df5e817fa7a1683be364c8fb16d9afcd77"
+  },
+  {
+    "id": "2300-131720-0000-noise-15db",
+    "source_id": "2300-131720-0000",
+    "quality": "test-clean/noise-15db",
+    "transcript": "THE PARIS PLANT LIKE THAT AT THE CRYSTAL PALACE WAS A TEMPORARY EXHIBIT",
+    "path": "tests/dataset/audio/2300-131720-0000-noise-15db.wav",
+    "seconds": 5.08,
+    "sha256": "ab275edcb50793acab5ca2f373161a964ca1577bc137081fe98da1481c705914"
+  },
+  {
+    "id": "1688-142285-0002-test-other",
+    "source_id": "1688-142285-0002",
+    "quality": "test-other",
+    "transcript": "YOU DON'T MEAN THAT YOU THOUGHT ME SO SILLY",
+    "path": "tests/dataset/audio/1688-142285-0002.wav",
+    "seconds": 2.835,
+    "sha256": "0a1cb5fa53395aa4723c88647f3bc2e328e8377f2b19bca7e01fa82832de30c3"
+  },
+  {
+    "id": "1688-142285-0002-quiet",
+    "source_id": "1688-142285-0002",
+    "quality": "test-other/quiet",
+    "transcript": "YOU DON'T MEAN THAT YOU THOUGHT ME SO SILLY",
+    "path": "tests/dataset/audio/1688-142285-0002-quiet.wav",
+    "seconds": 2.835,
+    "sha256": "58e9fcd9f40ab2117f5828c818107870df8ce3b0904e0e1e37964f9776189a62"
+  },
+  {
+    "id": "1688-142285-0002-noise-15db",
+    "source_id": "1688-142285-0002",
+    "quality": "test-other/noise-15db",
+    "transcript": "YOU DON'T MEAN THAT YOU THOUGHT ME SO SILLY",
+    "path": "tests/dataset/audio/1688-142285-0002-noise-15db.wav",
+    "seconds": 2.835,
+    "sha256": "3ed4827c2bc28b4a1db8a4ec55d4a9f937ad7626385f2a350a93c4f3678b2690"
+  },
+  {
+    "id": "1998-15444-0007-test-other",
+    "source_id": "1998-15444-0007",
+    "quality": "test-other",
+    "transcript": "THE BEST EMETIC IS THAT WHICH IS AT HAND",
+    "path": "tests/dataset/audio/1998-15444-0007.wav",
+    "seconds": 3.17,
+    "sha256": "db2cc41a41b82bf89c4b3bd7472d8af6806321f2dc4ecdf30b306e7dff81fec8"
+  },
+  {
+    "id": "1998-15444-0007-quiet",
+    "source_id": "1998-15444-0007",
+    "quality": "test-other/quiet",
+    "transcript": "THE BEST EMETIC IS THAT WHICH IS AT HAND",
+    "path": "tests/dataset/audio/1998-15444-0007-quiet.wav",
+    "seconds": 3.17,
+    "sha256": "7ed9cfb38f9430f322bdaacac5d4ab48e76ef8b41e0440ea9b092b4614cdc1cd"
+  },
+  {
+    "id": "1998-15444-0007-noise-15db",
+    "source_id": "1998-15444-0007",
+    "quality": "test-other/noise-15db",
+    "transcript": "THE BEST EMETIC IS THAT WHICH IS AT HAND",
+    "path": "tests/dataset/audio/1998-15444-0007-noise-15db.wav",
+    "seconds": 3.17,
+    "sha256": "b2b0f1318435384f17071bc45b8fde7e609065b1e974f0f997f7f18e039e6827"
+  },
+  {
+    "id": "2033-164914-0004-test-other",
+    "source_id": "2033-164914-0004",
+    "quality": "test-other",
+    "transcript": "BY ALLAH REPLIED THE FIREMAN I TELL THEE THE TRUTH",
+    "path": "tests/dataset/audio/2033-164914-0004.wav",
+    "seconds": 4.305,
+    "sha256": "d4cc51c5884f50c4050c4032338edf9bcbd9508b05246704c6cff3c26cb42c57"
+  },
+  {
+    "id": "2033-164914-0004-quiet",
+    "source_id": "2033-164914-0004",
+    "quality": "test-other/quiet",
+    "transcript": "BY ALLAH REPLIED THE FIREMAN I TELL THEE THE TRUTH",
+    "path": "tests/dataset/audio/2033-164914-0004-quiet.wav",
+    "seconds": 4.305,
+    "sha256": "9c4de51bdc96bdac65f39e3f06d0f95116443833229915bcde44ca9153800778"
+  },
+  {
+    "id": "2033-164914-0004-noise-15db",
+    "source_id": "2033-164914-0004",
+    "quality": "test-other/noise-15db",
+    "transcript": "BY ALLAH REPLIED THE FIREMAN I TELL THEE THE TRUTH",
+    "path": "tests/dataset/audio/2033-164914-0004-noise-15db.wav",
+    "seconds": 4.305,
+    "sha256": "bef3a6db98612caedb1fc996eed4b9ff0cdf83c180d95c7bb48e675dad13384f"
+  },
+  {
+    "id": "2414-128291-0000-test-other",
+    "source_id": "2414-128291-0000",
+    "quality": "test-other",
+    "transcript": "WHAT HATH HAPPENED UNTO ME",
+    "path": "tests/dataset/audio/2414-128291-0000.wav",
+    "seconds": 2.91,
+    "sha256": "6a891e8a5a2387f8391ebe06afdaf7fbb806e82612823b4e17bd96aeadfd0920"
+  },
+  {
+    "id": "2414-128291-0000-quiet",
+    "source_id": "2414-128291-0000",
+    "quality": "test-other/quiet",
+    "transcript": "WHAT HATH HAPPENED UNTO ME",
+    "path": "tests/dataset/audio/2414-128291-0000-quiet.wav",
+    "seconds": 2.91,
+    "sha256": "96a43d6f9c41a67265842f9a5e6857d11bce7f4b24d92cab917d603f9ae36b81"
+  },
+  {
+    "id": "2414-128291-0000-noise-15db",
+    "source_id": "2414-128291-0000",
+    "quality": "test-other/noise-15db",
+    "transcript": "WHAT HATH HAPPENED UNTO ME",
+    "path": "tests/dataset/audio/2414-128291-0000-noise-15db.wav",
+    "seconds": 2.91,
+    "sha256": "5ad2b3b5877f294b0345b1c0266471465935d88d85685da7513975ffaeba72d7"
+  },
+  {
+    "id": "2609-156975-0000-test-other",
+    "source_id": "2609-156975-0000",
+    "quality": "test-other",
+    "transcript": "THEN MOSES WAS AFRAID AND SAID SURELY THE THING IS KNOWN",
+    "path": "tests/dataset/audio/2609-156975-0000.wav",
+    "seconds": 4.49,
+    "sha256": "2f77baee232514ee03bfff379cd3627919a00934f7861871e7fd95f075a5cfcb"
+  },
+  {
+    "id": "2609-156975-0000-quiet",
+    "source_id": "2609-156975-0000",
+    "quality": "test-other/quiet",
+    "transcript": "THEN MOSES WAS AFRAID AND SAID SURELY THE THING IS KNOWN",
+    "path": "tests/dataset/audio/2609-156975-0000-quiet.wav",
+    "seconds": 4.49,
+    "sha256": "49e69433d9560c53ae431441806c13dab2acba29e32f20ffb1bfab1549814a1a"
+  },
+  {
+    "id": "2609-156975-0000-noise-15db",
+    "source_id": "2609-156975-0000",
+    "quality": "test-other/noise-15db",
+    "transcript": "THEN MOSES WAS AFRAID AND SAID SURELY THE THING IS KNOWN",
+    "path": "tests/dataset/audio/2609-156975-0000-noise-15db.wav",
+    "seconds": 4.49,
+    "sha256": "68f5a2670e5f8569e88278d2e5116ffcc93678752466d01476dfe7b2d8cd3c15"
+  },
+  {
+    "id": "3005-163389-0001-test-other",
+    "source_id": "3005-163389-0001",
+    "quality": "test-other",
+    "transcript": "SOME SUNG OUT TEAR DOWN THE FENCE TEAR DOWN THE FENCE",
+    "path": "tests/dataset/audio/3005-163389-0001.wav",
+    "seconds": 5.425,
+    "sha256": "56605bfbd83253dcf5718cc0c97ee2fc258bba0500f477e6d0021df336c60bac"
+  },
+  {
+    "id": "3005-163389-0001-quiet",
+    "source_id": "3005-163389-0001",
+    "quality": "test-other/quiet",
+    "transcript": "SOME SUNG OUT TEAR DOWN THE FENCE TEAR DOWN THE FENCE",
+    "path": "tests/dataset/audio/3005-163389-0001-quiet.wav",
+    "seconds": 5.425,
+    "sha256": "0ebf07a0d7f541197f59c9887aba8bd21850c432d7faaa552ae01876ae4029c1"
+  },
+  {
+    "id": "3005-163389-0001-noise-15db",
+    "source_id": "3005-163389-0001",
+    "quality": "test-other/noise-15db",
+    "transcript": "SOME SUNG OUT TEAR DOWN THE FENCE TEAR DOWN THE FENCE",
+    "path": "tests/dataset/audio/3005-163389-0001-noise-15db.wav",
+    "seconds": 5.425,
+    "sha256": "a4e26751f8d39d6fb5c424bd9854c1eecc08db81e36e702f2c84930294a54fa3"
+  },
+  {
+    "id": "3080-5032-0000-test-other",
+    "source_id": "3080-5032-0000",
+    "quality": "test-other",
+    "transcript": "BUT I AM HUGELY PLEASED THAT YOU HAVE SEEN MY LADY",
+    "path": "tests/dataset/audio/3080-5032-0000.wav",
+    "seconds": 4.555,
+    "sha256": "161a954c5177b07689a7536ab01962ec7d5c30cb489e92f708f5568e8cc5f24e"
+  },
+  {
+    "id": "3080-5032-0000-quiet",
+    "source_id": "3080-5032-0000",
+    "quality": "test-other/quiet",
+    "transcript": "BUT I AM HUGELY PLEASED THAT YOU HAVE SEEN MY LADY",
+    "path": "tests/dataset/audio/3080-5032-0000-quiet.wav",
+    "seconds": 4.555,
+    "sha256": "d07dddd28b0e624a490f36efe17662fbab8a94da1df7aa76ee8dc73b4797672f"
+  },
+  {
+    "id": "3080-5032-0000-noise-15db",
+    "source_id": "3080-5032-0000",
+    "quality": "test-other/noise-15db",
+    "transcript": "BUT I AM HUGELY PLEASED THAT YOU HAVE SEEN MY LADY",
+    "path": "tests/dataset/audio/3080-5032-0000-noise-15db.wav",
+    "seconds": 4.555,
+    "sha256": "ee13edebb9d5066eb2abb9110523fef86cefb2bd55792f0be203f60b385adc9e"
+  },
+  {
+    "id": "3331-159605-0001-test-other",
+    "source_id": "3331-159605-0001",
+    "quality": "test-other",
+    "transcript": "THE MORE PROPOSALS THE MORE CREDIT",
+    "path": "tests/dataset/audio/3331-159605-0001.wav",
+    "seconds": 3.095,
+    "sha256": "115a6946584ba9cdbb1887b56a8cf1cacae0c8deda46fe01bacab20f3fab3a0c"
+  },
+  {
+    "id": "3331-159605-0001-quiet",
+    "source_id": "3331-159605-0001",
+    "quality": "test-other/quiet",
+    "transcript": "THE MORE PROPOSALS THE MORE CREDIT",
+    "path": "tests/dataset/audio/3331-159605-0001-quiet.wav",
+    "seconds": 3.095,
+    "sha256": "5fc5909b5e90573bde1e313890ded5615ce786a1d5b21831d26801a07247da21"
+  },
+  {
+    "id": "3331-159605-0001-noise-15db",
+    "source_id": "3331-159605-0001",
+    "quality": "test-other/noise-15db",
+    "transcript": "THE MORE PROPOSALS THE MORE CREDIT",
+    "path": "tests/dataset/audio/3331-159605-0001-noise-15db.wav",
+    "seconds": 3.095,
+    "sha256": "50361de67aad2e6e7e6fe4a98acf1e6d0d3b4bab400590fbaeb3bbf428c5a56f"
+  },
+  {
+    "id": "3528-168656-0000-test-other",
+    "source_id": "3528-168656-0000",
+    "quality": "test-other",
+    "transcript": "SHE HAD EVEN BEEN IN SOCIETY BEFORE THE REVOLUTION",
+    "path": "tests/dataset/audio/3528-168656-0000.wav",
+    "seconds": 3.385,
+    "sha256": "888cf1d02dbd2507af75647aa2e8cf75d701caee4af914f677e808f759a15470"
+  },
+  {
+    "id": "3528-168656-0000-quiet",
+    "source_id": "3528-168656-0000",
+    "quality": "test-other/quiet",
+    "transcript": "SHE HAD EVEN BEEN IN SOCIETY BEFORE THE REVOLUTION",
+    "path": "tests/dataset/audio/3528-168656-0000-quiet.wav",
+    "seconds": 3.385,
+    "sha256": "3f630622b99f7f18ea5a1414745bc8ee27c212b293d4819a2eb3514655c0891a"
+  },
+  {
+    "id": "3528-168656-0000-noise-15db",
+    "source_id": "3528-168656-0000",
+    "quality": "test-other/noise-15db",
+    "transcript": "SHE HAD EVEN BEEN IN SOCIETY BEFORE THE REVOLUTION",
+    "path": "tests/dataset/audio/3528-168656-0000-noise-15db.wav",
+    "seconds": 3.385,
+    "sha256": "62cb71631c9406ddcc409952c2d11ea21c8ec1ec9873ecf77741460e99a11286"
+  },
+  {
+    "id": "3538-142836-0000-test-other",
+    "source_id": "3538-142836-0000",
+    "quality": "test-other",
+    "transcript": "GENERAL OBSERVATIONS ON PRESERVES CONFECTIONARY ICES AND DESSERT DISHES",
+    "path": "tests/dataset/audio/3538-142836-0000.wav",
+    "seconds": 5.16,
+    "sha256": "8a2e57a729fe53a57ceec4cc035c4e04b515c6a6247d34ebda0a48389ab9ce52"
+  },
+  {
+    "id": "3538-142836-0000-quiet",
+    "source_id": "3538-142836-0000",
+    "quality": "test-other/quiet",
+    "transcript": "GENERAL OBSERVATIONS ON PRESERVES CONFECTIONARY ICES AND DESSERT DISHES",
+    "path": "tests/dataset/audio/3538-142836-0000-quiet.wav",
+    "seconds": 5.16,
+    "sha256": "1032120669a0ac73ace1ad625ceccbc259b5acc44ab123d401be3e5ff8eca3ce"
+  },
+  {
+    "id": "3538-142836-0000-noise-15db",
+    "source_id": "3538-142836-0000",
+    "quality": "test-other/noise-15db",
+    "transcript": "GENERAL OBSERVATIONS ON PRESERVES CONFECTIONARY ICES AND DESSERT DISHES",
+    "path": "tests/dataset/audio/3538-142836-0000-noise-15db.wav",
+    "seconds": 5.16,
+    "sha256": "237348118e6089cac508f580ea73384cc345022966f5fc71fcb1e07ca1451b3b"
+  }
+]

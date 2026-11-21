@@ -8,3 +8,8 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+
+/tests/dataset/.cache/
+/tests/dataset/original/
+/tests/dataset/audio/
+/tests/dataset/results/
