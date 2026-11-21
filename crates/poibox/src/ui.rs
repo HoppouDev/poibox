@@ -18,15 +18,7 @@ impl App {
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(12))
 			.show(ui, |ui| {
 				ui.horizontal_wrapped(|ui| {
-					badge(
-						ui,
-						if self.config.gpu_acceleration {
-							"GPU processing"
-						} else {
-							"CPU processing"
-						},
-						MAUVE,
-					);
+					badge(ui, &self.config.compute_device.label(), MAUVE);
 					if self.config.hand_to_talk {
 						badge(
 							ui,
@@ -88,6 +80,7 @@ impl App {
 							Page::Recording => self.recording_view(ui),
 							Page::Output => self.output_view(ui),
 							Page::Downloads => self.downloads_view(ui),
+							Page::Compute => self.compute_view(ui),
 						}
 					});
 			});
@@ -96,6 +89,13 @@ impl App {
 	fn navigate(&mut self, page: Page) {
 		if page == Page::Downloads && self.page != page && !self.installer.busy() {
 			self.installer.refresh(&self.paths);
+		}
+		if page == Page::Compute
+			&& self.page != page
+			&& self.compute_scan.is_none()
+			&& self.compute_devices.len() == 1
+		{
+			self.scan_compute_devices();
 		}
 		self.page = page;
 	}
@@ -128,27 +128,25 @@ impl App {
 		}
 		ui.add_space(12.0);
 		ui.spacing_mut().button_padding.x = 6.0;
-		ui.columns(4, |columns| {
-			for (ui, (page, label)) in columns.iter_mut().zip([
+		let width = ((ui.available_width() - 40.0) / 5.0).max(82.0);
+		ui.horizontal_wrapped(|ui| {
+			for (page, label) in [
 				(Page::Live, "Live"),
 				(Page::Recording, "Recording"),
 				(Page::Output, "Output"),
+				(Page::Compute, "Compute"),
 				(Page::Downloads, "Downloads"),
-			]) {
+			] {
 				let selected = self.page == page;
-				let button = egui::Button::new(
-					RichText::new(label)
-						.size(if ui.available_width() < 100.0 {
-							13.0
-						} else {
-							14.0
-						})
-						.color(if selected { CRUST } else { TEXT }),
-				)
-				.fill(if selected { MAUVE } else { SURFACE0 })
-				.corner_radius(7)
-				.truncate();
-				if ui.add_sized([ui.available_width(), 32.0], button).clicked() {
+				let button =
+					egui::Button::new(RichText::new(label).size(14.0).color(if selected {
+						CRUST
+					} else {
+						TEXT
+					}))
+					.fill(if selected { MAUVE } else { SURFACE0 })
+					.corner_radius(7);
+				if ui.add_sized([width, 32.0], button).clicked() {
 					self.navigate(page);
 				}
 			}
@@ -712,42 +710,137 @@ impl App {
 		});
 	}
 
+	fn compute_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Compute",
+			"Choose where speech is processed and how much priority poibox receives.",
+		);
+		card(ui, Lucide::Cpu, "Compute device", |ui| {
+			let previous = self.config.compute_device;
+			ui.add_enabled_ui(!self.running() && !self.installer.busy(), |ui| {
+				egui::ComboBox::from_id_salt("compute device")
+					.selected_text(self.config.compute_device.label())
+					.width(ui.available_width())
+					.show_ui(ui, |ui| {
+						for device in &self.compute_devices {
+							ui.selectable_value(
+								&mut self.config.compute_device,
+								*device,
+								device.label(),
+							);
+						}
+					});
+				if ui
+					.add_enabled(
+						self.compute_scan.is_none(),
+						egui::Button::new("Refresh devices"),
+					)
+					.clicked()
+				{
+					self.scan_compute_devices();
+				}
+			});
+			if self.compute_scan.is_some() {
+				ui.label("Discovering compute adapters…");
+			}
+			if !self.compute_error.is_empty() {
+				ui.colored_label(PEACH, &self.compute_error);
+			}
+			if !inference::GPU_SUPPORTED {
+				ui.label(
+					"This build supports CPU processing. Install a GPU-capable build to use graphics adapters.",
+				);
+			}
+			if self.running() || self.installer.busy() {
+				ui.colored_label(
+					PEACH,
+					"Stop listening and finish installation before changing devices.",
+				);
+			}
+			ui.label("The selected device processes recognition, voice detection and speech synthesis. Device-specific models are managed in Downloads.");
+			if previous != self.config.compute_device {
+				self.sync();
+			}
+			if self.gpu_restart_needed() {
+				ui.colored_label(
+					PEACH,
+					"Restart poibox to apply this GPU adapter or batch size.",
+				);
+			}
+		});
+		card(ui, Lucide::SlidersHorizontal, "Scheduling", |ui| {
+			ui.label("CPU niceness");
+			ui.add(egui::Slider::new(&mut self.config.cpu_niceness, 0..=19).text("niceness"));
+			ui.label(RichText::new("19 gives other applications the most CPU priority; 0 uses normal priority. Changes apply after restarting poibox.").small().weak());
+			#[cfg(windows)]
+			ui.label(
+				RichText::new(
+					"Windows uses Normal for 0, Below normal for 1–14, and Idle for 15–19.",
+				)
+				.small()
+				.weak(),
+			);
+			#[cfg(windows)]
+			ui.label("GPU priority");
+			#[cfg(not(windows))]
+			ui.label("GPU submission batches");
+			ui.add_enabled_ui(!self.running(), |ui| {
+				egui::ComboBox::from_id_salt("gpu scheduling")
+					.selected_text(gpu_scheduling_label(self.config.gpu_priority))
+					.width(ui.available_width())
+					.show_ui(ui, |ui| {
+						for priority in crate::scheduling::GpuPriority::ALL {
+							ui.selectable_value(
+								&mut self.config.gpu_priority,
+								priority,
+								gpu_scheduling_label(priority),
+							);
+						}
+					});
+			});
+			ui.label(RichText::new("Smaller batches leave more opportunities for VRChat to submit work. Driver scheduling still determines GPU contention; this cannot guarantee frame timing.").small().weak());
+			#[cfg(not(windows))]
+			ui.label(RichText::new("Linux WebGPU does not expose GPU queue priority. This setting controls batch size, not GPU niceness, and requires a restart after the GPU has been used.").small().weak());
+			if self.applied_priority != (self.config.cpu_niceness, self.config.gpu_priority) {
+				#[cfg(windows)]
+				ui.colored_label(
+					PEACH,
+					"Restart poibox to apply process CPU/GPU priority changes.",
+				);
+				#[cfg(not(windows))]
+				if self.applied_priority.0 != self.config.cpu_niceness {
+					ui.colored_label(PEACH, "Restart poibox to apply CPU niceness.");
+				}
+			}
+			if !self.priority_error.is_empty() {
+				ui.colored_label(
+					PEACH,
+					format!(
+						"Process priority could not be applied: {}",
+						self.priority_error
+					),
+				);
+			}
+			if self.gpu_restart_needed() {
+				ui.colored_label(PEACH, "Restart poibox before using this GPU configuration.");
+			}
+		});
+	}
+
 	fn downloads_view(&mut self, ui: &mut egui::Ui) {
 		heading(
 			ui,
 			"Models & setup",
 			"Install once. Downloads continue when you switch views.",
 		);
-		card(ui, Lucide::Cpu, "Processing", |ui| {
-			let previous = self.config.gpu_acceleration;
-			ui.add_enabled_ui(!self.running() && !self.installer.busy(), |ui| {
-				ui.horizontal(|ui| {
-					ui.radio_value(&mut self.config.gpu_acceleration, false, "CPU");
-					ui.add_enabled_ui(inference::GPU_SUPPORTED, |ui| {
-						ui.radio_value(&mut self.config.gpu_acceleration, true, "GPU acceleration");
-					});
-				});
-			});
-			if !inference::GPU_SUPPORTED {
-				ui.label(
-					RichText::new("GPU acceleration requires a GPU-enabled build.")
-						.small()
-						.weak(),
-				);
-			} else {
-				ui.label(RichText::new("Accelerates speech recognition, voice detection and speech synthesis. Existing CPU models are kept.").small().weak());
-			}
-			if self.running() || self.installer.busy() {
-				ui.label(
-					RichText::new(
-						"Stop listening and finish installation before changing processing mode.",
-					)
-					.small()
-					.color(PEACH),
-				);
-			}
-			if previous != self.config.gpu_acceleration {
-				self.sync();
+		ui.horizontal_wrapped(|ui| {
+			ui.label(format!(
+				"Compute device: {}",
+				self.config.compute_device.label()
+			));
+			if ui.small_button("Compute settings →").clicked() {
+				self.navigate(Page::Compute);
 			}
 		});
 
@@ -1121,6 +1214,21 @@ impl App {
 				OVERLAY0,
 				"Recording device muted · Controller outside activation range",
 			),
+		}
+	}
+}
+
+fn gpu_scheduling_label(priority: crate::scheduling::GpuPriority) -> &'static str {
+	#[cfg(windows)]
+	{
+		priority.label()
+	}
+	#[cfg(not(windows))]
+	{
+		match priority {
+			crate::scheduling::GpuPriority::Idle => "Smallest · most considerate",
+			crate::scheduling::GpuPriority::Low => "Small",
+			crate::scheduling::GpuPriority::Normal => "Standard",
 		}
 	}
 }

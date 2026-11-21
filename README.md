@@ -287,10 +287,12 @@ The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
 ## Optional GPU acceleration
 
-**GPU acceleration** under **Downloads → Processing** is off by default. It uses
-WebGPU: Vulkan on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
-Stop listening to change it. Downloads prepares separate GPU models with
-8-bit matrix weights, keeping Parakeet and Kokoro accelerated. It downloads
+Choose a device in **Compute → Compute device**. CPU is the default; GPU
+slots use the runtime’s adapter indices. GPU-capable builds use WebGPU: Vulkan
+on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
+Stop listening and finish downloads before changing devices. Downloads prepares
+separate GPU models with 8-bit matrix weights, keeping Parakeet and Kokoro
+accelerated. It downloads
 the original models (about 1.5 GB) and converts them locally once; existing
 GPU downloads are reused. Other operations retain their original precision.
 Switching back reuses your CPU models. Unsupported operations may still run
@@ -306,7 +308,28 @@ driver. See the [WebGPU runtime documentation](https://onnxruntime.ai/docs/execu
 
 Launch `dist/linux/poibox` or `dist/windows/poibox.exe`. Each build refreshes
 its platform's shipping folder; build caches stay in `target`. Keep its shared
-libraries or DLLs and accompanying licenses beside it. Select **GPU acceleration**,
-then install any missing models through Downloads.
-A normal `cargo run --release` builds the CPU version again. The GPU option
-is disabled in CPU-only builds, and older settings continue to use the CPU.
+libraries or DLLs and accompanying licenses beside it. Select a GPU in
+**Compute**, then install any missing models through Downloads.
+A normal `cargo run --release` builds the CPU version again. CPU-only builds
+list CPU as the available compute device. Existing GPU settings migrate to GPU
+adapter 0.
+
+## Compute scheduling
+
+The **Compute** tab controls process priority and GPU work submission. Defaults
+favor VRChat: CPU niceness 19, the smallest GPU batches, and idle GPU scheduling
+on Windows. Inference workers sleep between jobs instead of busy-spinning.
+These settings can increase transcription latency when the system is busy.
+
+On Linux, set **CPU niceness** from 0 (normal priority) to 19 (most considerate).
+Restart poibox after changing it. On Windows, values 0, 1–14 and 15–19 map to
+Normal, Below normal and Idle process priority respectively. Windows also
+provides an actual GPU scheduling priority; changes require a restart.
+
+Linux WebGPU does not expose GPU queue priority. **GPU submission batches**
+controls how much work is grouped for submission instead. Smaller batches give
+other applications more opportunities to submit GPU work; driver scheduling
+still determines contention. After the GPU has been used, restart poibox to
+change its adapter or batch size. Speech recognition and Kokoro remain on
+the selected GPU. These controls cannot
+guarantee uninterrupted VRChat frame timing.

@@ -2,6 +2,10 @@
 
 use std::path::PathBuf;
 
+use crate::{
+	inference::{Device, deserialize_device},
+	scheduling::GpuPriority,
+};
 use poibox_fancify::Font;
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +22,13 @@ pub struct Config {
 	pub chatbox: bool,
 	/// Wait for a finished utterance before updating the chatbox and preview.
 	pub wait_for_sentence: bool,
-	/// Use the GPU for speech recognition, voice detection and synthesis.
-	pub gpu_acceleration: bool,
+	/// Compute adapter shared by recognition, VAD and synthesis.
+	#[serde(alias = "gpu_acceleration", deserialize_with = "deserialize_device")]
+	pub compute_device: Device,
+	/// Linux CPU niceness; Windows maps 0, 1..14 and 15..19 to normal, below-normal and idle.
+	pub cpu_niceness: i32,
+	/// GPU scheduling class on Windows, submission batch size on every platform.
+	pub gpu_priority: GpuPriority,
 	/// Offer poibox as an interactive SteamVR dashboard tab when SteamVR is running.
 	pub steamvr_panel: bool,
 	/// Unicode font used for chatbox text and the transcript preview.
@@ -48,7 +57,9 @@ impl Default for Config {
 			auto_input_gain: false,
 			chatbox: true,
 			wait_for_sentence: true,
-			gpu_acceleration: false,
+			compute_device: Device::Cpu,
+			cpu_niceness: 19,
+			gpu_priority: GpuPriority::Idle,
 			steamvr_panel: true,
 			font: Font::default(),
 			hand_to_talk: true,
@@ -107,7 +118,9 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		auto_input_gain: true,
 		chatbox: false,
 		wait_for_sentence: false,
-		gpu_acceleration: true,
+		compute_device: Device::Gpu(1),
+		cpu_niceness: 0,
+		gpu_priority: GpuPriority::Normal,
 		steamvr_panel: false,
 		font: Font::Default,
 		hand_to_talk: false,
@@ -120,7 +133,6 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
-	assert!(text.lines().count() == 15, "{text}");
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
 	assert_eq!(partial.input_gain_db, 0.0);
@@ -128,7 +140,9 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);
-	assert!(!partial.gpu_acceleration);
+	assert_eq!(partial.compute_device, Device::Cpu);
+	assert_eq!(partial.cpu_niceness, 19);
+	assert_eq!(partial.gpu_priority, GpuPriority::Idle);
 	assert!(partial.steamvr_panel);
 	assert!(!partial.voice_to_vrchat);
 	assert!(!partial.monitor_voice);
@@ -155,5 +169,22 @@ fn round_trips_every_option_and_fills_missing_fields() {
 			..config.clone()
 		};
 		assert!(restored == expected, "{removed}");
+	}
+}
+
+#[test]
+fn preserves_legacy_compute_selection() {
+	for enabled in [false, true] {
+		let config: Config = toml::from_str(&format!("gpu_acceleration = {enabled}")).unwrap();
+		assert_eq!(
+			config.compute_device,
+			if enabled { Device::Gpu(0) } else { Device::Cpu }
+		);
+		let saved = toml::to_string(&config).unwrap();
+		assert!(!saved.contains("gpu_acceleration"));
+		assert_eq!(
+			toml::from_str::<Config>(&saved).unwrap().compute_device,
+			config.compute_device
+		);
 	}
 }

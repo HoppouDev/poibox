@@ -3,7 +3,7 @@
 The egui window and the glue between the other crates. Binary: `poibox`.
 
 - `main.rs`: `App` owns settings, audio/model workers and live state.
-  `ui.rs` renders Live, Recording, Output and Downloads views.
+  `ui.rs` renders Live, Recording, Output, Compute and Downloads views.
   `start()` loads the models on a worker
   thread (seconds) and hands back a `poibox_stt::Listener` over a channel;
   `poll()` picks it up each frame. Dropping the listener stops everything,
@@ -34,15 +34,35 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   -60..0 dBFS bar and warnings at -6/-1 dBFS. `poll()` consumes the listener's
   atomic peak at most every 100 ms using the existing active repaint schedule.
   The capture meter remains live during recognition; stopping clears it.
-- `gpu_acceleration` defaults to false and is locked while listening. The
-  `gpu` Cargo feature selects shared sherpa libraries; `inference.rs` initializes
-  the WebGPU plugin and passes `webgpu` to STT, VAD and TTS. Initialization
-  errors are reported instead of silently selecting CPU. CPU-only builds
-  disable the checkbox (but let a saved true value be unchecked).
-  See root notes for the native build helper.
-- `Paths::gpu` follows that setting. Changing it recreates the Installer before
-  showing Downloads, so model states refer to the selected CPU/GPU variant.
-  The GPU checkbox is also locked during downloads.
+- Compute replaces the CPU/GPU toggle with `compute_device` (CPU or a WebGPU
+  adapter index). The previous `gpu_acceleration` boolean deserializes through
+  a field alias; GPU true becomes adapter 0. Keep selections on CPU-only builds
+  so an unavailable saved GPU remains visible and can be changed explicitly.
+- `inference.rs` discovers native WebGPU adapter slots off the UI thread. The
+  selector uses runtime adapter indices, not OS card indices. The native
+  context advertises every GPU but supplies one EP device; the plugin selects
+  the actual physical adapter using `adapterIndex`. Do not infer adapter names
+  from ONNX Runtime's PCI enumeration: Dawn's ordering can differ.
+- Each model run owns a temporary provider config until all models are loaded.
+  It disables intra/inter-op spinning on CPU and GPU. GPU configs set the adapter
+  and batch size 1/4/16 on context zero. Other context IDs require a custom
+  Dawn device and are not valid for automatic device creation.
+  Never overwrite configs while cancelled startup workers could still read them.
+- `scheduling.rs` applies CPU niceness 19 by default to every Linux task before
+  spawning app workers; new threads inherit it. Windows uses idle process and
+  GPU priority by default. Priority errors remain visible in Compute. CPU
+  priority changes require restart; unprivileged Linux cannot undo a lowered
+  priority. Windows GPU scheduling changes also require restart.
+- Linux WebGPU has no public queue-priority control. The Linux GPU setting
+  controls submission batch size, not OS GPU priority. Keep that distinction
+  explicit in the UI. Smaller batches improve scheduling opportunities but do
+  not guarantee VRChat frame timing. GPU models and Kokoro stay accelerated.
+- `Paths::gpu` follows the compute device. Switching CPU/GPU recreates the
+  Installer, preserving both model sets. Device selection stays locked while
+  listening or downloading; batch mode stays locked while listening. After the
+  first GPU model startup,
+  changing GPU adapter/batch settings requires restart because the plugin keeps
+  context zero alive. Block model loading until restarted; CPU remains usable.
 - `wait_for_sentence` defaults to true, including for older configs. The STT
   callback ignores partials before updating either OSC or the preview; disabling
   it restores live updates. Finality comes from VAD rather than punctuation.
@@ -60,7 +80,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   Required downloads follow enabled outputs; voice files stay optional for
   text-only use. Per-component failures can be retried independently. Preparing
   is distinct from Downloading. Page switches never cancel installation.
-  CPU/GPU selection lives here and remains locked while listening/installing.
+  Compute selection lives in its own tab and stays locked while
+  listening/installing.
 - `pick()` falls back to the first device; only an empty saved name (first
   run) is replaced, so an unplugged device stays remembered.
 - Installer states are rechecked on entering Downloads, on explicit refresh,

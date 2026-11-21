@@ -9,6 +9,7 @@ mod config;
 mod dashboard;
 mod inference;
 mod preview;
+mod scheduling;
 mod theme;
 mod ui;
 
@@ -28,11 +29,19 @@ enum Page {
 	Recording,
 	Output,
 	Downloads,
+	Compute,
 }
 
 struct App {
 	devices: Vec<String>,
 	outputs: Vec<String>,
+	compute_devices: Vec<inference::Device>,
+	compute_scan: Option<mpsc::Receiver<anyhow::Result<Vec<inference::Device>>>>,
+	compute_error: String,
+	priority_error: String,
+	applied_priority: (i32, scheduling::GpuPriority),
+	/// Dawn keeps context zero alive across model reloads.
+	gpu_profile: Option<(inference::Device, scheduling::GpuPriority)>,
 	config: Config,
 	/// What is on disk, to save only when something changed.
 	saved: Config,
@@ -66,14 +75,25 @@ impl Default for App {
 	fn default() -> Self {
 		let saved = Config::load();
 		let config = saved.clone();
+		let priority_error = scheduling::apply(config.cpu_niceness, config.gpu_priority)
+			.err()
+			.map(|error| error.to_string())
+			.unwrap_or_default();
+		let applied_priority = (config.cpu_niceness, config.gpu_priority);
 		// shortcut: without a local data folder (never on Windows), use the working directory.
 		let mut paths =
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
-		paths.gpu = config.gpu_acceleration;
+		paths.gpu = config.compute_device.is_gpu();
 		let installer = Installer::new(&paths);
 		let mut app = Self {
 			devices: poibox_stt::input_devices(),
 			outputs: poibox_tts::output_devices(),
+			compute_devices: vec![inference::Device::Cpu],
+			compute_scan: None,
+			compute_error: String::new(),
+			priority_error,
+			applied_priority,
+			gpu_profile: None,
 			hand: poibox_vr::HandNearHead::spawn(config.hand_distance_cm / 100.0, config.left_hand),
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
@@ -119,6 +139,25 @@ impl Default for App {
 }
 
 impl App {
+	fn gpu_restart_needed(&self) -> bool {
+		inference::restart_needed(
+			self.gpu_profile,
+			self.config.compute_device,
+			self.config.gpu_priority,
+		)
+	}
+
+	fn scan_compute_devices(&mut self) {
+		if self.compute_scan.is_some() {
+			return;
+		}
+		let (tx, rx) = mpsc::channel();
+		self.compute_scan = Some(rx);
+		std::thread::spawn(move || {
+			let _ = tx.send(inference::devices());
+		});
+	}
+
 	fn device(&self) -> &str {
 		pick(&self.devices, &self.config.device)
 	}
@@ -133,6 +172,25 @@ impl App {
 
 	/// Collects initialization results and recording device errors.
 	fn poll(&mut self) {
+		if let Some(scan) = &self.compute_scan {
+			match scan.try_recv() {
+				Ok(result) => {
+					self.compute_scan = None;
+					match result {
+						Ok(devices) => {
+							self.compute_devices = devices;
+							self.compute_error.clear();
+						}
+						Err(error) => self.compute_error = error.to_string(),
+					}
+				}
+				Err(mpsc::TryRecvError::Disconnected) => {
+					self.compute_scan = None;
+					self.compute_error = "Compute device discovery stopped unexpectedly".into();
+				}
+				Err(mpsc::TryRecvError::Empty) => {}
+			}
+		}
 		if let Some(rx) = &self.starting {
 			match rx.try_recv() {
 				Err(mpsc::TryRecvError::Empty) => {}
@@ -166,6 +224,13 @@ impl App {
 	}
 
 	fn start(&mut self, ctx: &egui::Context) {
+		if self.gpu_restart_needed() {
+			self.error = "Restart poibox to apply the selected GPU adapter or batch size.".into();
+			return;
+		}
+		if self.config.compute_device.is_gpu() {
+			self.gpu_profile = Some((self.config.compute_device, self.config.gpu_priority));
+		}
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
@@ -177,13 +242,16 @@ impl App {
 		let direct_voice = self.config.voice_to_vrchat && speak;
 		let monitor = (direct_voice && self.config.monitor_voice).then(|| output.clone());
 		let vrchat_output = self.vrchat_output.clone();
-		let gpu_acceleration = self.config.gpu_acceleration;
+		let compute_device = self.config.compute_device;
+		let gpu_priority = self.config.gpu_priority;
 		// Each run owns its status so cancelled workers cannot update a later run.
-		self.activity = Arc::new(Mutex::new(Activity::Processing(if gpu_acceleration {
-			"Initializing GPU"
-		} else {
-			"Preparing audio"
-		})));
+		self.activity = Arc::new(Mutex::new(Activity::Processing(
+			if compute_device.is_gpu() {
+				"Initializing GPU"
+			} else {
+				"Preparing audio"
+			},
+		)));
 		self.voice_stage = Arc::default();
 		let activity = self.activity.clone();
 		let voice_stage = self.voice_stage.clone();
@@ -195,7 +263,8 @@ impl App {
 		std::thread::spawn(move || {
 			let repaint = ctx.clone();
 			let started = (|| {
-				let provider = inference::provider(gpu_acceleration)?;
+				let profile = inference::provider(compute_device, gpu_priority)?;
+				let provider = profile.name.as_str();
 				let output = if direct_voice {
 					*activity.lock().unwrap() =
 						Activity::Processing("Initializing VRChat recording device");
@@ -285,8 +354,8 @@ impl App {
 		if !self.config.speak || !self.config.voice_to_vrchat {
 			self.vrchat_output.lock().unwrap().take();
 		}
-		if self.paths.gpu != self.config.gpu_acceleration {
-			self.paths.gpu = self.config.gpu_acceleration;
+		if self.paths.gpu != self.config.compute_device.is_gpu() {
+			self.paths.gpu = self.config.compute_device.is_gpu();
 			self.installer = Installer::new(&self.paths);
 		}
 		let relaxed = Ordering::Relaxed;

@@ -80,6 +80,10 @@ Each crate has its own notes:
 - The helper uses sherpa's pinned CPU ONNX Runtime build, disables system
   runtime discovery, and bundles the WebGPU plugin beside its libraries.
   Linux uses Vulkan; Windows uses Direct3D 12. CUDA and ROCm aren't needed.
+- Compute profiles select an explicit WebGPU adapter and disable ORT worker
+  spinning. The native shim exports adapter count; the plugin profile controls
+  `adapterIndex`, context ID and submission batch size. Rebuild native libraries
+  after changing its exports before compiling/testing the GPU app.
 - WebGPU forces Kokoro's `/decoder/generator/ups.1/ConvTranspose` onto CPU;
   its stride-6 GPU kernel produces severely clipped audio on AMD. Other
   operations remain eligible for GPU. The ignored TTS comparison test checks
