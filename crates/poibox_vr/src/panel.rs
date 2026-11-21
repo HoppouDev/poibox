@@ -172,6 +172,10 @@ impl<'a> NativePanel<'a> {
 		state: &Panel,
 		graphics: &'a RefCell<Option<Texture>>,
 	) -> anyhow::Result<Self> {
+		ensure!(
+			super::steamvr_dashboard_available(context),
+			"The dashboard panel requires the native SteamVR runtime; use the desktop window with WiVRn/xrizer."
+		);
 		if graphics.borrow().is_none() {
 			*graphics.borrow_mut() =
 				Some(Texture::new(context).context("Initialize SteamVR dashboard texture")?);

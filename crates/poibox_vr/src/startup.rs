@@ -62,6 +62,10 @@ impl Startup {
 	pub(super) fn tick(&self, context: &openvr::Context) {
 		let request = self.request.lock().unwrap().take();
 		let result = (|| -> anyhow::Result<(bool, bool)> {
+			ensure!(
+				super::steamvr_dashboard_available(context),
+				"Startup registration requires the native SteamVR runtime."
+			);
 			let api = applications(context)?;
 			if let Some(request) = request.as_ref() {
 				apply(api, request)?;

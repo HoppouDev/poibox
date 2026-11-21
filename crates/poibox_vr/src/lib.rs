@@ -18,6 +18,36 @@ pub use startup::{STARTUP_ARGUMENT, Startup, StartupStatus};
 mod texture;
 pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, PanelEvent};
 
+// Dashboard interfaces also exist in xrizer, but calling their stubs aborts the process.
+fn steamvr_dashboard_available(_context: &openvr::Context) -> bool {
+	unsafe extern "C" {
+		fn VR_GetRuntimePath(buffer: *mut std::ffi::c_char, size: u32, required: *mut u32) -> bool;
+	}
+	let mut required = 0;
+	let mut probe = 0;
+	// SAFETY: OpenVR writes only the supplied buffer and size output; context is live.
+	if !unsafe { VR_GetRuntimePath(&mut probe, 1, &mut required) } || required == 0 {
+		return false;
+	}
+	let mut bytes = vec![0; required as usize];
+	// SAFETY: the writable buffer is required bytes long; OpenVR bounds its copy to that size.
+	if !unsafe { VR_GetRuntimePath(bytes.as_mut_ptr().cast(), required, &mut required) } {
+		return false;
+	}
+	let Some(path) = std::ffi::CStr::from_bytes_until_nul(&bytes)
+		.ok()
+		.and_then(|path| path.to_str().ok())
+	else {
+		return false;
+	};
+	let server = if cfg!(windows) {
+		"bin/win64/vrserver.exe"
+	} else {
+		"bin/linux64/vrserver"
+	};
+	std::path::Path::new(path).join(server).is_file()
+}
+
 /// How much further out than the trigger distance (metres) the hand must move
 /// to count as away again, so the state doesn't flicker at the edge.
 const HYSTERESIS: f32 = 0.10;
@@ -305,4 +335,27 @@ fn an_expired_gate_does_not_reopen_using_hysteresis() {
 	let later = now + Duration::from_millis(300);
 	assert!(!next_near(gate.near(later), 0.2, 0.25));
 	assert!(next_near(gate.near(later), 0.2, 0.15));
+}
+
+#[test]
+#[ignore = "needs connected WiVRn/xrizer; close other poibox instances before testing"]
+fn xrizer_tracks_without_calling_steamvr_dashboard_stubs() {
+	let hand = HandNearHead::spawn(0.2, false);
+	hand.panel().set_enabled(true);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while (!hand.connected() || hand.panel().error().is_none()) && Instant::now() < deadline {
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	let connected = hand.connected();
+	let error = hand.panel().error();
+	let startup = hand.startup().status();
+	hand.stop();
+	assert!(
+		connected,
+		"connect WiVRn through xrizer before running this test"
+	);
+	assert!(error.is_some_and(|error| error.contains("requires the native SteamVR runtime")));
+	assert!(!startup.available);
+	assert!(!hand.panel().ready());
+	assert!(!hand.near());
 }

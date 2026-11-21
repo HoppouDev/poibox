@@ -57,3 +57,9 @@ app, so it never starts SteamVR itself). Building needs CMake.
   INFO diagnostics record gate transitions, tracking quality changes, selected
   controller and measured distance, without audio or speech text. Tests simulate
   stalls and tracking loss without SteamVR or wall-clock sleeps.
+- Dashboard and startup APIs require an active runtime directory containing the
+  native SteamVR server. xrizer advertises these interfaces but aborts on
+  unimplemented dashboard calls; reject them before creating graphics or
+  querying registration. Tracking remains available through xrizer. The ignored
+  `xrizer_tracks_without_calling_steamvr_dashboard_stubs` test needs connected
+  WiVRn/xrizer and verifies the panel-enabled worker survives and shuts down.
