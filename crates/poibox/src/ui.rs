@@ -623,6 +623,23 @@ impl App {
 					);
 					return;
 				}
+				ui.label("Voice");
+				egui::ComboBox::from_id_salt("speech voice")
+					.selected_text(
+						poibox_tts::voice_preset(&self.config.tts_voice)
+							.map_or("Unavailable voice — select another", |voice| voice.name),
+					)
+					.width(ui.available_width())
+					.show_ui(ui, |ui| {
+						for voice in poibox_tts::VOICES {
+							ui.selectable_value(
+								&mut self.config.tts_voice,
+								voice.code.to_owned(),
+								voice.name,
+							);
+						}
+					});
+				ui.add_space(6.0);
 				ui.label("Destination");
 				ui.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device");
 				ui.radio_value(

@@ -37,6 +37,8 @@ pub struct Config {
 	pub hand_distance_cm: f32,
 	/// Speak finished sentences aloud.
 	pub speak: bool,
+	/// Stable Kokoro voice code, shared by CPU and GPU synthesis.
+	pub tts_voice: String,
 	/// Route speech into a virtual recording device for VRChat.
 	pub voice_to_vrchat: bool,
 	/// Monitor VRChat speech through the selected playback device.
@@ -60,6 +62,7 @@ impl Default for Config {
 			left_hand: false,
 			hand_distance_cm: 20.0,
 			speak: false,
+			tts_voice: poibox_tts::DEFAULT_VOICE.into(),
 			voice_to_vrchat: false,
 			monitor_voice: false,
 			output_device: String::new(),
@@ -128,6 +131,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		left_hand: true,
 		hand_distance_cm: 30.0,
 		speak: true,
+		tts_voice: "am_adam".into(),
 		voice_to_vrchat: true,
 		monitor_voice: true,
 		output_device: "Playback device".into(),
@@ -145,6 +149,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert!(partial.steamvr_panel);
 	assert!(!partial.voice_to_vrchat);
 	assert!(!partial.monitor_voice);
+	assert_eq!(partial.tts_voice, poibox_tts::DEFAULT_VOICE);
 	let old: Config = toml::from_str(&text.replace("wait_for_sentence = false\n", "")).unwrap();
 	assert!(
 		old == Config {

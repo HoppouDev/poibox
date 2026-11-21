@@ -18,6 +18,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   the saved output-device picker as Playback device and sends that device as
   the second TTS output. With direct voice disabled, output stays single-device.
   It is saved and locked while running alongside the other output settings.
+- `tts_voice` saves a stable Kokoro preset code, defaulting to `af_bella` for
+  existing configs. Output's Voice selector uses `poibox_tts::VOICES` and stays
+  locked while running. The same synthesis feeds the primary and monitor output.
 - The indicator above the preview reports Waiting (stopped, silence or the
   push-to-talk gate), Listening (VAD-detected speech), or Processing with the
   active loading/transcription/synthesis stages. STT and TTS status are tracked

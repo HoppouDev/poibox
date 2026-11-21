@@ -251,6 +251,7 @@ impl App {
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
 		let (speak, output) = (self.config.speak, self.output().to_owned());
+		let tts_voice = self.config.tts_voice.clone();
 		let direct_voice = self.config.voice_to_vrchat && speak;
 		let monitor = (direct_voice && self.config.monitor_voice).then(|| output.clone());
 		let vrchat_output = self.vrchat_output.clone();
@@ -300,6 +301,7 @@ impl App {
 							&output,
 							monitor.as_deref(),
 							provider,
+							&tts_voice,
 							move |stage| {
 								*voice_stage.lock().unwrap() = stage;
 								voice_ctx.request_repaint();

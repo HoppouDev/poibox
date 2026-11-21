@@ -2,7 +2,7 @@
 
 Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
-- `Playback::start(model_dir, espeak_dir, device, monitor, provider, on_stage)`
+- `Playback::start(model_dir, espeak_dir, device, monitor, provider, voice, on_stage)`
   loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
   and opens the output streams;
   `say()` queues text for a worker thread.
@@ -23,9 +23,16 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   the floating-point CPU reference and quantized GPU model; checking only audio
   length missed this bug.
   It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
-- Voice `VOICE = 2` is `af_bella`. Generate at speed 1.0 and resample from
-  Kokoro's actual sample rate to each playback device's rate, preserving the
-  model's natural speed and pitch.
+- `voices.rs` lists 28 English presets with the upstream Kokoro v1.0 IDs.
+  `DEFAULT_VOICE` is `af_bella` (2). `Playback::start` resolves the saved code
+  and checks it against the loaded model's voice count before opening audio.
+  Generate at speed 1.0 and resample from the model's actual sample rate.
+  British voices use `lexicon-gb-en.txt` and British eSpeak fallback; American
+  voices use `lexicon-us-en.txt`. eSpeak's global voice changes stay under its
+  mutex and American mode is restored when needed. Other languages are not
+  exposed until their pronunciation frontends are supported.
+  `synthesizes_selected_english_voices` tests female/male US/GB voices on either
+  provider without opening playback devices (ignored, needs downloaded models).
 - sherpa-onnx 2.x dropped espeak-ng, so words missing from the lexicon are
   silently skipped. `Voice::phonemize` therefore builds phonemes itself:
   Kokoro's `lexicon-us-en.txt` plus `EXTRA_LEXICON` first, eSpeak NG for the

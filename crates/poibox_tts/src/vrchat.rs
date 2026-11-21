@@ -253,6 +253,7 @@ fn monitors_voice_while_sending_to_vrchat() {
 		route.output_name(),
 		Some(monitor.output_name()),
 		&provider,
+		crate::DEFAULT_VOICE,
 		|_| {},
 	)
 	.unwrap();

@@ -1,8 +1,10 @@
 //! Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
 mod espeak;
+mod voices;
 mod vrchat;
 
+pub use voices::{DEFAULT_VOICE, VOICES, VoicePreset, voice_preset};
 pub use vrchat::VrchatOutput;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -11,16 +13,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, ensure};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use sherpa_onnx::{
 	GenerationConfig, LinearResampler, OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig,
 	OfflineTtsModelConfig,
 };
-
-/// `af_bella` in kokoro-multi-lang-v1_0.
-const VOICE: i32 = 2;
 
 /// Pronunciations missing from Kokoro's US English lexicon.
 const EXTRA_LEXICON: [(&str, &str); 2] = [("hoppou", "hˈɑpO"), ("hoppous", "hˈɑpOz")];
@@ -76,10 +75,13 @@ impl Playback {
 		device_name: &str,
 		monitor_device: Option<&str>,
 		provider: &str,
+		voice_code: &str,
 		on_stage: impl Fn(Option<&'static str>) + Send + 'static,
 	) -> anyhow::Result<Self> {
 		on_stage(Some("Loading speech synthesis model"));
-		let voice = Voice::load(model_dir, espeak_dir, provider)?;
+		let preset = voice_preset(voice_code)
+			.with_context(|| format!("Unknown Kokoro voice {voice_code:?}"))?;
+		let voice = Voice::load(model_dir, espeak_dir, provider, preset)?;
 		on_stage(Some("Initializing playback devices"));
 		let host = cpal::default_host();
 		let mut streams = Vec::new();
@@ -171,6 +173,7 @@ impl Playback {
 /// Kokoro plus the pronunciations fed to it, so no word gets skipped.
 struct Voice {
 	tts: OfflineTts,
+	preset: VoicePreset,
 	/// Lowercase word to Kokoro phonemes.
 	lexicon: HashMap<String, String>,
 	/// Characters the model has tokens for.
@@ -178,7 +181,12 @@ struct Voice {
 }
 
 impl Voice {
-	fn load(model_dir: &Path, espeak_dir: &Path, provider: &str) -> anyhow::Result<Self> {
+	fn load(
+		model_dir: &Path,
+		espeak_dir: &Path,
+		provider: &str,
+		preset: &VoicePreset,
+	) -> anyhow::Result<Self> {
 		let file = |name: &str| {
 			let path = model_dir.join(name);
 			path.exists()
@@ -186,7 +194,11 @@ impl Voice {
 				.with_context(|| format!("{} not found", path.display()))
 		};
 		espeak::check(espeak_dir)?;
-		let lexicon_path = file("lexicon-us-en.txt")?;
+		let lexicon_path = file(if preset.code.starts_with('b') {
+			"lexicon-gb-en.txt"
+		} else {
+			"lexicon-us-en.txt"
+		})?;
 		let tokens_path = file("tokens.txt")?;
 		let model = if provider.starts_with("cpu") {
 			file("model.int8.onnx").or_else(|_| file("model.onnx"))?
@@ -195,6 +207,7 @@ impl Voice {
 		};
 		tracing::info!(
 			provider = provider.split(':').next().unwrap_or(provider),
+			voice = preset.code,
 			model = %Path::new(&model).file_name().unwrap_or_default().to_string_lossy(),
 			threads = 2,
 			"loading speech synthesis model"
@@ -217,6 +230,11 @@ impl Voice {
 		};
 		let tts =
 			OfflineTts::create(&config).context("failed to load Kokoro text-to-speech model")?;
+		ensure!(
+			preset.id >= 0 && preset.id < tts.num_speakers(),
+			"Voice {} is unavailable in the installed Kokoro model",
+			preset.code
+		);
 
 		let mut lexicon = HashMap::new();
 		for line in std::fs::read_to_string(&lexicon_path)?.lines() {
@@ -234,6 +252,7 @@ impl Voice {
 			.collect();
 		Ok(Self {
 			tts,
+			preset: *preset,
 			lexicon,
 			tokens,
 		})
@@ -247,7 +266,7 @@ impl Voice {
 			return None;
 		}
 		let config = GenerationConfig {
-			sid: VOICE,
+			sid: self.preset.id,
 			speed: 1.0,
 			phoneme_codepoints: Some(sentences),
 			..GenerationConfig::default()
@@ -286,7 +305,7 @@ impl Voice {
 			if !core.is_empty() {
 				match self.lexicon.get(&core.to_lowercase()) {
 					Some(phonemes) => sentence.push_str(phonemes),
-					None => match espeak::phonemes(core) {
+					None => match espeak::phonemes(core, self.preset.code.starts_with('b')) {
 						Some(phonemes) => sentence.extend(
 							phonemes
 								.chars()
@@ -360,7 +379,13 @@ fn speaks_every_word() {
 	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = !provider.starts_with("cpu");
-	let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
+	let voice = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		&provider,
+		voice_preset(DEFAULT_VOICE).unwrap(),
+	)
+	.unwrap();
 	let text = "Hello from Hoppou, and other hoppous. I've got 20 cats at 3:30, okay? \
 		VRChat is gonna be cool, lol. Dr. Smith said it's 50% off.";
 	let phonemes: String = voice
@@ -403,9 +428,21 @@ fn speaks_every_word() {
 fn gpu_speech_matches_cpu_levels() {
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = true;
-	let cpu = Voice::load(&paths.voice(), &paths.espeak(), "cpu").unwrap();
+	let cpu = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		"cpu",
+		voice_preset(DEFAULT_VOICE).unwrap(),
+	)
+	.unwrap();
 	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "webgpu".into());
-	let gpu = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
+	let gpu = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		&provider,
+		voice_preset(DEFAULT_VOICE).unwrap(),
+	)
+	.unwrap();
 	for text in [
 		"Hello from Hoppou.",
 		"The quick brown fox jumps over the lazy dog.",
@@ -437,12 +474,65 @@ fn gpu_speech_matches_cpu_levels() {
 }
 
 #[test]
+fn rejects_unknown_voices_before_loading_models_or_opening_audio() {
+	let result = Playback::start(
+		Path::new("missing"),
+		Path::new("missing"),
+		"unused",
+		None,
+		"cpu",
+		"unknown",
+		|_| {},
+	);
+	assert!(
+		result
+			.err()
+			.unwrap()
+			.to_string()
+			.contains("Unknown Kokoro voice")
+	);
+}
+
+#[test]
+#[ignore = "needs downloaded Kokoro and eSpeak; generates selected voices without playback"]
+fn synthesizes_selected_english_voices() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	for code in ["af_bella", "am_adam", "bf_emma", "bm_lewis"] {
+		let preset = voice_preset(code).unwrap();
+		let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider, preset).unwrap();
+		assert!(VOICES.iter().all(|v| v.id < voice.tts.num_speakers()));
+		let audio = voice
+			.generate("Please leave the water in the car.")
+			.unwrap();
+		assert!(
+			audio.samples().len() > audio.sample_rate() as usize / 4,
+			"{code}"
+		);
+		assert!(audio.samples().iter().all(|s| s.is_finite()), "{code}");
+		assert!(audio.samples().iter().any(|s| s.abs() > 0.01), "{code}");
+		eprintln!(
+			"{code}: {} samples at {} Hz",
+			audio.samples().len(),
+			audio.sample_rate()
+		);
+	}
+}
+
+#[test]
 #[ignore = "needs downloaded Kokoro and eSpeak; generates audio without opening playback devices"]
 fn times_short_synthesis() {
 	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = !provider.starts_with("cpu");
-	let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider).unwrap();
+	let voice = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		&provider,
+		voice_preset(DEFAULT_VOICE).unwrap(),
+	)
+	.unwrap();
 	for repeat in 1..=3 {
 		let started = Instant::now();
 		let audio = voice.generate("Hello.").unwrap();

@@ -219,6 +219,7 @@ fn main() -> anyhow::Result<()> {
 		&output.playback,
 		None,
 		&job.provider,
+		poibox_tts::DEFAULT_VOICE,
 		|_| {},
 	)?;
 	let (stopped, received) = mpsc::channel();

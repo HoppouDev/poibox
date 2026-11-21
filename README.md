@@ -239,7 +239,9 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    output disabled to select a playback device or another virtual audio cable.
    To monitor speech while sending it to VRChat, select **Enable local audio
    monitoring** and choose a **Playback device**. Stop listening before changing
-   these output settings.
+   these output settings. **Output → Speech synthesis → Voice** selects from
+   28 American and British English voices. Bella is the default; your selection
+   is saved. Stop listening before changing voices.
    VRChat running through Proton can receive chatbox OSC on the same machine.
    **Wait for sentence completion** is enabled by default. The chatbox and
    preview update after a pause, so others do not see unfinished text that

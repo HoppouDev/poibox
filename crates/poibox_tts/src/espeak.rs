@@ -10,10 +10,13 @@ use anyhow::{Context, anyhow};
 use libloading::Library;
 
 type TextToPhonemes = unsafe extern "C" fn(*mut *const c_void, c_int, c_int) -> *const c_char;
+type SetVoice = unsafe extern "C" fn(*const c_char) -> c_int;
 
 struct Espeak {
 	_lib: Library,
 	text_to_phonemes: TextToPhonemes,
+	set_voice: SetVoice,
+	british: bool,
 }
 
 /// Loaded once and kept for the process; a failed load is retried next time.
@@ -30,10 +33,19 @@ pub fn check(dir: &Path) -> anyhow::Result<()> {
 }
 
 /// Kokoro phonemes for `text`, or `None` if eSpeak NG isn't loaded.
-pub fn phonemes(text: &str) -> Option<String> {
-	let espeak = ESPEAK.lock().unwrap();
-	let espeak = espeak.as_ref()?;
+pub fn phonemes(text: &str, british: bool) -> Option<String> {
+	let mut espeak = ESPEAK.lock().unwrap();
+	let espeak = espeak.as_mut()?;
 	let text = CString::new(text).ok()?;
+	if espeak.british != british {
+		// eSpeak's British voice file is named "en", despite its en-gb language tag.
+		let name = if british { c"en" } else { c"en-us" };
+		// SAFETY: the library is loaded and the mutex protects its global voice state.
+		if unsafe { (espeak.set_voice)(name.as_ptr()) } != 0 {
+			return None;
+		}
+		espeak.british = british;
+	}
 	let mut ptr = text.as_ptr().cast::<c_void>();
 	let mut ipa = String::new();
 	// IPA, with '^' tying multi-letter phonemes; one call per clause.
@@ -51,7 +63,7 @@ pub fn phonemes(text: &str) -> Option<String> {
 		}
 		ipa.push_str(clause.trim());
 	}
-	Some(to_kokoro(&ipa))
+	Some(to_kokoro(&ipa, british))
 }
 
 fn load(dir: &Path) -> anyhow::Result<Espeak> {
@@ -74,8 +86,7 @@ fn load(dir: &Path) -> anyhow::Result<Espeak> {
 			.get::<unsafe extern "C" fn(c_int, c_int, *const c_char, c_int) -> c_int>(
 				b"espeak_Initialize",
 			)?;
-		let set_voice =
-			*lib.get::<unsafe extern "C" fn(*const c_char) -> c_int>(b"espeak_SetVoiceByName")?;
+		let set_voice = *lib.get::<SetVoice>(b"espeak_SetVoiceByName")?;
 		let text_to_phonemes = *lib.get::<TextToPhonemes>(b"espeak_TextToPhonemes")?;
 		// A null data path lets Linux packages choose their own data location.
 		if initialize(
@@ -93,13 +104,15 @@ fn load(dir: &Path) -> anyhow::Result<Espeak> {
 		Ok(Espeak {
 			_lib: lib,
 			text_to_phonemes,
+			set_voice,
+			british: false,
 		})
 	}
 }
 
-/// Maps eSpeak's American English IPA to the phoneme set Kokoro was trained on.
-fn to_kokoro(ipa: &str) -> String {
-	const FROM_ESPEAK: [(&str, &str); 21] = [
+/// Maps eSpeak's English IPA to Kokoro's phonemes, retaining British long vowels.
+fn to_kokoro(ipa: &str, british: bool) -> String {
+	const FROM_ESPEAK: [(&str, &str); 23] = [
 		("ʔˌn\u{0329}", "tᵊn"),
 		("a^ɪ", "I"),
 		("a^ʊ", "W"),
@@ -107,6 +120,8 @@ fn to_kokoro(ipa: &str) -> String {
 		("e^ɪ", "A"),
 		("t^ʃ", "ʧ"),
 		("ɔ^ɪ", "Y"),
+		("ə^ʊ", "O"),
+		("ɒ", "Q"),
 		("ə^l", "ᵊl"),
 		("ʔn", "tᵊn"),
 		("ɚ", "əɹ"),
@@ -135,18 +150,24 @@ fn to_kokoro(ipa: &str) -> String {
 		}
 		out.push(c);
 	}
-	out.replace("o^ʊ", "O")
-		.replace("ɜːɹ", "ɜɹ")
-		.replace("ɜː", "ɜɹ")
-		.replace("ɪə", "iə")
-		.replace(['ː', '^'], "")
+	let out = out.replace("o^ʊ", "O").replace("ɪə", "iə").replace('^', "");
+	if british {
+		out
+	} else {
+		out.replace("ɜːɹ", "ɜɹ")
+			.replace("ɜː", "ɜɹ")
+			.replace('ː', "")
+	}
 }
 
 #[test]
 fn maps_espeak_ipa() {
-	assert_eq!(to_kokoro("həlˈo^ʊ"), "həlˈO");
-	assert_eq!(to_kokoro("bˈʌtn\u{0329}"), "bˈʌtᵊn");
-	assert_eq!(to_kokoro("t^ʃˈe^ɪɚ"), "ʧˈAəɹ");
+	assert_eq!(to_kokoro("həlˈo^ʊ", false), "həlˈO");
+	assert_eq!(to_kokoro("bˈʌtn\u{0329}", false), "bˈʌtᵊn");
+	assert_eq!(to_kokoro("t^ʃˈe^ɪɚ", false), "ʧˈAəɹ");
+	assert_eq!(to_kokoro("həlˈə^ʊ", true), "həlˈO");
+	assert_eq!(to_kokoro("kˈɑː", true), "kˈɑː");
+	assert_eq!(to_kokoro("bˈɜːd", true), "bˈɜːd");
 }
 
 #[test]
@@ -154,5 +175,10 @@ fn maps_espeak_ipa() {
 #[ignore = "needs the system espeak-ng package"]
 fn pronounces_with_system_espeak() {
 	check(Path::new("unused-on-linux")).unwrap();
-	assert!(phonemes("twenty").unwrap().contains("twˈɛn"));
+	assert!(phonemes("twenty", false).unwrap().contains("twˈɛn"));
+	let american = phonemes("car", false).unwrap();
+	let british = phonemes("car", true).unwrap();
+	assert!(american.contains('ɹ'));
+	assert!(!british.contains('ɹ'));
+	assert_eq!(phonemes("car", false).unwrap(), american);
 }
