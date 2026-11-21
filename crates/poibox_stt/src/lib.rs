@@ -1,9 +1,7 @@
 //! Audio capture and speech recognition: Silero VAD splits speech into
-//! utterances and NVIDIA Parakeet (via sherpa-onnx) transcribes them.
+//! utterances and Moondream Parakeet Ultra (via sherpa-onnx) transcribes them.
 
 mod audio;
-mod gain;
-pub use gain::InputGain;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -60,7 +58,7 @@ pub struct Listener {
 }
 
 impl Listener {
-	/// Device peak before gain/gating, in 0..=1, since the previous read.
+	/// Device peak before gating, in 0..=1, since the previous read.
 	pub fn take_input_level(&self) -> f32 {
 		f32::from_bits(self.input_peak.swap(0, Ordering::Relaxed))
 	}
@@ -85,7 +83,6 @@ impl Drop for Listener {
 /// silence while `open()` is false, which also ends the current sentence.
 /// `on_activity` reports loading stages, detected speech and transcription,
 /// including partials that the caller may choose not to display.
-/// `gain()` supplies live manual/automatic gain settings, applied after resampling.
 ///
 /// Loading the models takes seconds, so call this off the UI thread.
 pub fn start(
@@ -93,7 +90,6 @@ pub fn start(
 	model_dir: &Path,
 	provider: &str,
 	open: impl Fn() -> bool + Send + 'static,
-	gain: impl Fn() -> InputGain + Send + 'static,
 	mut on_text: impl FnMut(String, bool) + Send + 'static,
 	on_activity: impl Fn(Activity) + Send + 'static,
 ) -> anyhow::Result<Listener> {
@@ -157,21 +153,14 @@ pub fn start(
 	let still_running = running.clone();
 	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
-		let mut processor = gain::GainProcessor::default();
 		let chunks = rx.into_iter().map(|(mut c, active)| {
 			if !active {
 				c.fill(0.0);
 			}
-			let mut c = match &resampler {
+			match &resampler {
 				Some(r) => r.resample(&c, false),
 				None => c,
-			};
-			if active {
-				processor.process(&mut c, gain());
-			} else {
-				processor.pause();
 			}
-			c
 		});
 		transcribe(
 			&recognizer,
@@ -410,7 +399,7 @@ where
 		.map(|frame| {
 			let sample = frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
 			peak = peak.max(sample.abs());
-			sample
+			if sample.is_finite() { sample } else { 0.0 }
 		})
 		.collect();
 	(mono, peak.min(1.0))
@@ -443,7 +432,10 @@ fn input_meter_preserves_audio_and_holds_peaks_between_reads() {
 	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
 	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.75);
 	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.0);
-	assert_eq!(downmix(&[f32::NAN, f32::INFINITY], 1).1, 1.0);
+	assert_eq!(
+		downmix(&[f32::NAN, f32::INFINITY], 1),
+		(vec![0.0, 0.0], 1.0)
+	);
 	assert_eq!(downmix(&[] as &[f32], 1).1, 0.0);
 }
 
@@ -576,60 +568,43 @@ fn transcribes_test_wav() {
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = !provider.starts_with("cpu");
 	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
-	let wav = paths.speech().join("test_wavs/0.wav");
+	let wav = paths.speech().join("test_wavs/en.wav");
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
-	assert_eq!(wave.sample_rate(), RATE);
-	for settings in [
-		InputGain::default(),
-		InputGain {
-			db: 20.0,
-			automatic: false,
-		},
-		InputGain {
-			automatic: true,
-			..Default::default()
-		},
-	] {
-		let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
-		// 100 ms chunks plus trailing silence, as a recording device would deliver.
-		let chunk = RATE as usize / 10;
-		let scale = if settings.automatic || settings.db != 0.0 {
-			0.1
-		} else {
-			1.0
-		};
-		let mut processor = gain::GainProcessor::default();
-		let mut chunks: Vec<Vec<f32>> = wave
-			.samples()
-			.chunks(chunk)
-			.map(|samples| samples.iter().map(|s| s * scale).collect())
-			.collect();
-		chunks.extend(std::iter::repeat_n(vec![0.0; chunk], 20));
-		for samples in &mut chunks {
-			processor.process(samples, settings);
-		}
-		let mut heard = Vec::new();
-		let activity = std::cell::RefCell::new(Vec::new());
-		transcribe(
-			&recognizer,
-			&vad,
-			chunks,
-			|text, is_final| heard.push((text, is_final)),
-			|next| activity.borrow_mut().push(next),
-		);
-		let activity = activity.into_inner();
-		assert_eq!(activity.first(), Some(&Activity::Waiting));
-		assert!(activity.contains(&Activity::Listening));
-		assert!(activity.contains(&Activity::Processing("Generating interim transcription")));
-		assert!(activity.contains(&Activity::Processing("Generating final transcription")));
-		assert_eq!(activity.last(), Some(&Activity::Waiting));
-		let (last, is_final) = heard.last().unwrap();
-		assert!(
-			*is_final && last.to_lowercase().contains("old portrait"),
-			"gain {settings:?}: heard {heard:?}"
-		);
-		assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
-	}
+	let samples = if wave.sample_rate() == RATE {
+		wave.samples().to_vec()
+	} else {
+		LinearResampler::create(wave.sample_rate(), RATE)
+			.unwrap()
+			.resample(wave.samples(), true)
+	};
+	let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+	// 100 ms chunks plus trailing silence, as a recording device would deliver.
+	let chunk = RATE as usize / 10;
+	let chunks = samples
+		.chunks(chunk)
+		.map(<[f32]>::to_vec)
+		.chain(std::iter::repeat_n(vec![0.0; chunk], 20));
+	let mut heard = Vec::new();
+	let activity = std::cell::RefCell::new(Vec::new());
+	transcribe(
+		&recognizer,
+		&vad,
+		chunks,
+		|text, is_final| heard.push((text, is_final)),
+		|next| activity.borrow_mut().push(next),
+	);
+	let activity = activity.into_inner();
+	assert_eq!(activity.first(), Some(&Activity::Waiting));
+	assert!(activity.contains(&Activity::Listening));
+	assert!(activity.contains(&Activity::Processing("Generating interim transcription")));
+	assert!(activity.contains(&Activity::Processing("Generating final transcription")));
+	assert_eq!(activity.last(), Some(&Activity::Waiting));
+	let (last, is_final) = heard.last().unwrap();
+	assert!(
+		*is_final && last.to_lowercase().contains("ask not"),
+		"heard {heard:?}"
+	);
+	assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
 }
 
 /// Compare VAD boundaries with the complete recording, without capture or output.
@@ -665,39 +640,32 @@ fn preserves_recorded_sentence_openings() {
 		"opening word missing from full recording: {reference}"
 	);
 	for chunk in [85, RATE as usize / 10] {
-		for automatic in [false, true] {
-			let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
-			let mut processor = gain::GainProcessor::default();
-			let chunks = wave
-				.samples()
-				.chunks(chunk)
-				.map(<[f32]>::to_vec)
-				.chain(std::iter::repeat_n(
-					vec![0.0; chunk],
-					RATE as usize * 2 / chunk,
-				))
-				.map(|mut samples| {
-					processor.process(&mut samples, InputGain { automatic, db: 0.0 });
-					samples
-				});
-			let mut heard = Vec::new();
-			transcribe(
-				&recognizer,
-				&vad,
-				chunks,
-				|text, final_| {
-					if final_ {
-						heard.push(text);
-					}
-				},
-				|_| {},
-			);
-			let text = heard.join(" ");
-			println!("chunk={chunk}, automatic={automatic}: {text}");
-			assert!(
-				words(&text).iter().filter(|word| *word == first).count() >= expected,
-				"sentence openings missing: full={reference:?}, segmented={text:?}"
-			);
-		}
+		let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+		let chunks = wave
+			.samples()
+			.chunks(chunk)
+			.map(<[f32]>::to_vec)
+			.chain(std::iter::repeat_n(
+				vec![0.0; chunk],
+				RATE as usize * 2 / chunk,
+			));
+		let mut heard = Vec::new();
+		transcribe(
+			&recognizer,
+			&vad,
+			chunks,
+			|text, final_| {
+				if final_ {
+					heard.push(text);
+				}
+			},
+			|_| {},
+		);
+		let text = heard.join(" ");
+		println!("chunk={chunk}: {text}");
+		assert!(
+			words(&text).iter().filter(|word| *word == first).count() >= expected,
+			"sentence openings missing: full={reference:?}, segmented={text:?}"
+		);
 	}
 }

@@ -11,7 +11,37 @@ const BLOCK: usize = 32;
 
 pub(super) fn write(input: &Path, output: &Path) -> anyhow::Result<()> {
 	let bytes = std::fs::read(input).with_context(|| format!("reading {}", input.display()))?;
-	let quantized = convert(&bytes).with_context(|| format!("quantizing {}", input.display()))?;
+	let model = onnx_rs::parse(&bytes)?;
+	let mut external = HashMap::new();
+	for tensor in &model.graph.context("ONNX graph missing")?.initializer {
+		if tensor.data_location() != DataLocation::External {
+			continue;
+		}
+		let name =
+			external_entry(tensor, "location").context("external weight location missing")?;
+		ensure!(
+			Path::new(name).components().count() == 1
+				&& matches!(
+					Path::new(name).components().next(),
+					Some(std::path::Component::Normal(_))
+				),
+			"external weights must be beside the model"
+		);
+		if !external.contains_key(name) {
+			let parent = input
+				.parent()
+				.context("model directory missing")?
+				.canonicalize()?;
+			let path = parent.join(name).canonicalize()?;
+			ensure!(
+				path.parent() == Some(parent.as_path()),
+				"external weight path escapes model directory"
+			);
+			external.insert(name.to_owned(), std::fs::read(path)?);
+		}
+	}
+	let quantized =
+		convert(&bytes, &external).with_context(|| format!("quantizing {}", input.display()))?;
 	let partial = output.with_extension("onnx.partial");
 	std::fs::write(&partial, quantized)?;
 	std::fs::rename(partial, output)?;
@@ -28,9 +58,47 @@ struct Weight {
 	n: usize,
 }
 
-fn convert(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
+fn external_entry<'a>(tensor: &TensorProto<'a>, key: &str) -> Option<&'a str> {
+	tensor
+		.external_data()
+		.iter()
+		.find(|e| e.key == key)
+		.map(|e| e.value)
+}
+
+fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<Vec<u8>> {
 	let mut model = onnx_rs::parse(bytes)?;
 	let graph = model.graph.as_mut().context("ONNX graph missing")?;
+	for tensor in &mut graph.initializer {
+		if tensor.data_location() != DataLocation::External {
+			continue;
+		}
+		let location =
+			external_entry(tensor, "location").context("external weight location missing")?;
+		let data = external
+			.get(location)
+			.context("external weight file missing")?;
+		let offset = external_entry(tensor, "offset")
+			.unwrap_or("0")
+			.parse::<usize>()?;
+		ensure!(offset <= data.len(), "external weight offset exceeds file");
+		let length = external_entry(tensor, "length")
+			.map(str::parse::<usize>)
+			.transpose()?
+			.unwrap_or(data.len() - offset);
+		let end = offset
+			.checked_add(length)
+			.context("external weight range overflow")?;
+		let raw = data
+			.get(offset..end)
+			.context("external weight range exceeds file")?;
+		*tensor = TensorProto::from_raw(
+			tensor.name(),
+			tensor.dims().to_vec(),
+			tensor.data_type(),
+			raw,
+		);
+	}
 	let tensors: HashMap<_, _> = graph.initializer.iter().map(|t| (t.name(), t)).collect();
 	let aliases: HashMap<_, _> = graph
 		.node
@@ -255,6 +323,122 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn quantizes_external_weights_and_embeds_retained_tensors() {
+		let external_tensor = |name, dims, offset, length| {
+			TensorProto::from_raw(name, dims, DataType::Float, &[])
+				.with_data_location(DataLocation::External)
+				.with_external_data(vec![
+					StringStringEntry {
+						key: "location",
+						value: "encoder.weights",
+					},
+					StringStringEntry {
+						key: "offset",
+						value: offset,
+					},
+					StringStringEntry {
+						key: "length",
+						value: length,
+					},
+				])
+		};
+		let model = Model {
+			graph: Some(Graph {
+				node: vec![
+					Node {
+						op_type: OpType::MatMul,
+						input: vec!["X", "W"],
+						output: vec!["Y"],
+						..Default::default()
+					},
+					Node {
+						op_type: OpType::Add,
+						input: vec!["Y", "bias"],
+						output: vec!["Z"],
+						..Default::default()
+					},
+				],
+				initializer: vec![
+					external_tensor("W", vec![2, 2], "4", "16"),
+					external_tensor("bias", vec![1], "20", "4"),
+				],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let bytes = onnx_rs::encode(&model);
+		let data = [0.0_f32, -1.0, 0.0, 1.0, 2.0, 3.0]
+			.into_iter()
+			.flat_map(f32::to_le_bytes)
+			.collect();
+		let mut external = HashMap::from([("encoder.weights".into(), data)]);
+		let converted = convert(&bytes, &external).unwrap();
+		let graph = onnx_rs::parse(&converted).unwrap().graph.unwrap();
+		assert_eq!(graph.node[0].op_type.as_str(), "MatMulNBits");
+		assert!(
+			graph
+				.initializer
+				.iter()
+				.all(|t| t.data_location() != DataLocation::External)
+		);
+		assert_eq!(
+			graph
+				.initializer
+				.iter()
+				.find(|t| t.name() == "bias")
+				.unwrap()
+				.as_f32()
+				.unwrap()
+				.as_ref(),
+			&[3.0]
+		);
+		external.get_mut("encoder.weights").unwrap().truncate(12);
+		assert!(convert(&bytes, &external).is_err());
+		assert!(convert(&bytes, &HashMap::new()).is_err());
+
+		let directory = std::env::temp_dir().join(format!(
+			"poibox-external-{}-{}",
+			std::process::id(),
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap()
+				.as_nanos()
+		));
+		std::fs::create_dir_all(&directory).unwrap();
+		let input = directory.join("encoder.onnx");
+		let output = directory.join("encoder.q8.onnx");
+		std::fs::write(&input, &bytes).unwrap();
+		std::fs::write(
+			directory.join("encoder.weights"),
+			&external["encoder.weights"],
+		)
+		.unwrap();
+		std::fs::write(&output, b"previous output").unwrap();
+		assert!(write(&input, &output).is_err());
+		assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
+		let bad =
+			external_tensor("W", vec![1], "0", "4").with_external_data(vec![StringStringEntry {
+				key: "location",
+				value: "../outside.weights",
+			}]);
+		let bad_model = Model {
+			graph: Some(Graph {
+				initializer: vec![bad],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		std::fs::write(&input, onnx_rs::encode(&bad_model)).unwrap();
+		assert!(
+			write(&input, &output)
+				.unwrap_err()
+				.to_string()
+				.contains("beside the model")
+		);
+		std::fs::remove_dir_all(directory).unwrap();
+	}
+
+	#[test]
 	fn packs_fp32_and_fp16_with_padding_and_zero_blocks() {
 		let values = vec![-1.0, 0.0, 0.5, 0.0, 1.0, 0.0];
 		let full = TensorProto::from_f32("W", vec![3, 2], values.clone());
@@ -338,7 +522,7 @@ mod tests {
 			}),
 			..Default::default()
 		};
-		let bytes = convert(&onnx_rs::encode(&model)).unwrap();
+		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new()).unwrap();
 		let result = onnx_rs::parse(&bytes).unwrap();
 		assert_eq!(result.graph.unwrap().initializer[0].name(), "W");
 	}
@@ -387,7 +571,7 @@ mod tests {
 			}],
 			..Default::default()
 		};
-		let bytes = convert(&onnx_rs::encode(&model)).unwrap();
+		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new()).unwrap();
 		let result = onnx_rs::parse(&bytes).unwrap();
 		assert_eq!(result.metadata_props, model.metadata_props);
 		let graph = result.graph.unwrap();

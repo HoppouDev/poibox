@@ -19,7 +19,7 @@ mod ui;
 use eframe::egui;
 use poibox_fancify::Font;
 use poibox_setup::{Installer, Part, Paths, State};
-use poibox_stt::{Activity, InputGain};
+use poibox_stt::Activity;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::prelude::*;
@@ -63,7 +63,6 @@ struct App {
 	send_chatbox: Arc<AtomicBool>,
 	wait_for_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
-	input_gain: Arc<Mutex<InputGain>>,
 	input_level_db: f32,
 	level_updated: Instant,
 	paths: Paths,
@@ -104,10 +103,6 @@ impl Default for App {
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
 			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
 			font: Arc::new(Mutex::new(config.font)),
-			input_gain: Arc::new(Mutex::new(InputGain {
-				db: config.input_gain_db,
-				automatic: config.auto_input_gain,
-			})),
 			input_level_db: f32::NEG_INFINITY,
 			level_updated: Instant::now(),
 			config,
@@ -252,7 +247,6 @@ impl App {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
-		let input_gain = self.input_gain.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -319,7 +313,6 @@ impl App {
 					&model_dir,
 					provider,
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
-					move || *input_gain.lock().unwrap(),
 					move |text, is_final| {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;
@@ -382,10 +375,6 @@ impl App {
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
-		*self.input_gain.lock().unwrap() = InputGain {
-			db: self.config.input_gain_db,
-			automatic: self.config.auto_input_gain,
-		};
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);
 	}

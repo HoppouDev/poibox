@@ -1,6 +1,7 @@
 //! Downloads the models and eSpeak NG that poibox needs into its data directory.
 
 mod quantize;
+mod ultra;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -20,9 +21,9 @@ const ASR: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-m
 const TTS: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models";
 const ESPEAK: &str =
 	"https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi";
-const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
+const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8";
 const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
-const PARAKEET_GPU: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-fp16";
+const PARAKEET_GPU: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra";
 const KOKORO_GPU: &str = "kokoro-multi-lang-v1_0";
 
 /// Downloads live under `%LOCALAPPDATA%\poibox` or `~/.local/share/poibox`.
@@ -84,7 +85,7 @@ impl Part {
 
 	pub fn description(self) -> &'static str {
 		match self {
-			Part::Speech => "NVIDIA Parakeet TDT 0.6B v2, English",
+			Part::Speech => "Moondream Parakeet Ultra 0.6B, multilingual",
 			Part::Vad => "Silero VAD, detects speech boundaries",
 			Part::Voice => "Kokoro, generates synthesized speech",
 			Part::Espeak if cfg!(target_os = "linux") => {
@@ -97,9 +98,9 @@ impl Part {
 	/// Download size in MB, for display before downloading.
 	pub fn size_mb(self, paths: &Paths) -> u32 {
 		match self {
-			Part::Speech if paths.gpu => 1121,
+			Part::Speech if paths.gpu => ultra::size_mb(),
 			Part::Voice if paths.gpu => 350,
-			Part::Speech => 482,
+			Part::Speech => 488,
 			Part::Vad => 1,
 			Part::Voice => 132,
 			Part::Espeak if cfg!(target_os = "linux") => 0,
@@ -139,7 +140,7 @@ impl Part {
 
 	fn url(self, paths: &Paths) -> String {
 		match self {
-			Part::Speech if paths.gpu => format!("{ASR}/{PARAKEET_GPU}.tar.bz2"),
+			Part::Speech if paths.gpu => unreachable!("Ultra GPU uses pinned individual files"),
 			Part::Voice if paths.gpu => format!("{TTS}/{KOKORO_GPU}.tar.bz2"),
 			Part::Speech => format!("{ASR}/{PARAKEET}.tar.bz2"),
 			Part::Vad => format!("{ASR}/silero_vad.onnx"),
@@ -149,16 +150,14 @@ impl Part {
 	}
 
 	/// SHA-256 of the download, checked before anything from it is used.
-	/// GitHub asset digests where available; eSpeak and FP16 Parakeet were hashed locally.
+	/// GitHub asset digests where available; eSpeak was hashed locally.
 	fn sha256(self, paths: &Paths) -> &'static str {
 		match self {
-			Part::Speech if paths.gpu => {
-				"37f67a1a6c942dae27d345ee395fbd19e25ee48996faf70fca25779026054cf0"
-			}
+			Part::Speech if paths.gpu => unreachable!("Ultra GPU verifies each file separately"),
 			Part::Voice if paths.gpu => {
 				"60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"
 			}
-			Part::Speech => "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+			Part::Speech => "d216b71d7f628b3f2f2a20ee7ead39ff0b075984959eb4bf6ddf8dc8da737c09",
 			Part::Vad => "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
 			Part::Voice => "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
 			Part::Espeak => "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
@@ -175,7 +174,10 @@ impl Part {
 		}
 		// Reuse full-precision downloads from older GPU builds, including interrupted conversions.
 		let metadata_present = match self {
-			Part::Speech => paths.speech().join("tokens.txt").is_file(),
+			Part::Speech => {
+				paths.speech().join("tokens.txt").is_file()
+					&& paths.speech().join("encoder.weights").is_file()
+			}
 			Part::Voice => paths.voice().join("voices.bin").is_file(),
 			_ => false,
 		};
@@ -189,6 +191,11 @@ impl Part {
 			progress(State::Preparing);
 			return self.prepare_gpu(paths);
 		}
+		if self == Part::Speech && paths.gpu {
+			ultra::install(&paths.speech(), progress)?;
+			progress(State::Preparing);
+			return self.prepare_gpu(paths);
+		}
 		let models = paths.data.join("models");
 		let downloading = |f| {
 			progress(if f >= 1.0 {
@@ -199,11 +206,6 @@ impl Part {
 		};
 		let body = download(&self.url(paths), self.sha256(paths), &downloading)?;
 		match self {
-			Part::Speech if paths.gpu => {
-				unpack(body, &models, PARAKEET_GPU)?;
-				progress(State::Preparing);
-				self.prepare_gpu(paths)
-			}
 			Part::Voice if paths.gpu => {
 				unpack(body, &models, KOKORO_GPU)?;
 				progress(State::Preparing);
@@ -232,7 +234,7 @@ impl Part {
 				.iter()
 				.map(|p| {
 					(
-						paths.speech().join(format!("{p}.fp16.onnx")),
+						paths.speech().join(format!("{p}.onnx")),
 						paths.speech().join(format!("{p}.q8.onnx")),
 					)
 				})
@@ -653,6 +655,21 @@ fn parallel_installs_are_bounded_isolate_failures_and_retry_selected_parts() {
 }
 
 #[test]
+#[ignore = "downloads the selected Ultra speech model into the data folder"]
+fn installs_speech_model() {
+	let mut paths = Paths::new(data_dir().unwrap());
+	paths.gpu = std::env::var("POIBOX_TEST_GPU").as_deref() == Ok("1");
+	Part::Speech
+		.install(&paths, &|state| {
+			if !matches!(state, State::Downloading(_)) {
+				eprintln!("speech: {state:?}");
+			}
+		})
+		.unwrap();
+	assert!(Part::Speech.installed(&paths));
+}
+
+#[test]
 #[ignore = "needs downloaded GPU models; prepares their weight-only INT8 variants"]
 fn prepares_downloaded_gpu_models() {
 	let mut paths = Paths::new(data_dir().unwrap());
@@ -681,6 +698,12 @@ fn gpu_model_downloads_are_separate_from_cpu_models() {
 		std::process::id(),
 		std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
 	)));
+	let legacy = paths
+		.data
+		.join("models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8");
+	fs::create_dir_all(&legacy).unwrap();
+	fs::write(legacy.join("tokens.txt"), "").unwrap();
+	assert!(!Part::Speech.installed(&paths));
 	let cpu_speech = paths.speech();
 	let cpu_voice = paths.voice();
 	fs::create_dir_all(&cpu_speech).unwrap();
@@ -689,14 +712,14 @@ fn gpu_model_downloads_are_separate_from_cpu_models() {
 	fs::write(cpu_voice.join("voices.bin"), "").unwrap();
 	assert!(Part::Speech.installed(&paths));
 	assert!(Part::Voice.installed(&paths));
-	let cpu_url = Part::Speech.url(&paths);
+	assert_eq!(Part::Speech.sha256(&paths).len(), 64);
+	assert!(Part::Speech.url(&paths).contains("ultra-int8"));
 	paths.gpu = true;
 	assert_ne!(paths.speech(), cpu_speech);
 	assert_ne!(paths.voice(), cpu_voice);
-	assert_ne!(Part::Speech.url(&paths), cpu_url);
 	assert!(!Part::Speech.installed(&paths));
 	assert!(!Part::Voice.installed(&paths));
-	assert_eq!(Part::Speech.sha256(&paths).len(), 64);
+	assert!(paths.speech().ends_with(PARAKEET_GPU));
 	assert_eq!(Part::Voice.sha256(&paths).len(), 64);
 	let installer = Installer::new(&paths);
 	assert_eq!(installer.state(Part::Speech), State::Missing);
@@ -746,7 +769,7 @@ fn system_espeak_is_not_downloaded() {
 }
 
 #[test]
-#[ignore = "downloads about 630 MB into the real data folder"]
+#[ignore = "downloads about 635 MB into the real data folder"]
 fn installs_everything() {
 	let paths = Paths::new(data_dir().unwrap());
 	let installer = Installer::new(&paths);

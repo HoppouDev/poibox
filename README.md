@@ -3,6 +3,12 @@
 Convert speech into VRChat chatbox messages using plain text or Unicode fonts,
 with optional speech synthesis and local audio monitoring.
 
+Speech recognition uses [Moondream Parakeet Ultra 0.6B](https://huggingface.co/moondream/parakeet-ultra),
+post-trained from NVIDIA Parakeet TDT 0.6B v3, with the
+[sherpa-onnx export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra).
+The weights are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+CPU uses the exported INT8 models; GPU builds quantize matrix weights locally.
+
 ## Install (Windows)
 
 Needs [Scoop](https://scoop.sh) and the
@@ -210,13 +216,9 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
 1. In VRChat, turn on OSC (Action Menu → Options → OSC).
 2. In **Recording**, select a recording device, then select **Start listening**
    in the header. The primary action stays available in every view.
-   Adjust **Input gain** (-20 to +30 dB), or enable
-   **Automatic input gain** to maintain a consistent recording level.
-   Both settings can change while listening and are remembered. Automatic gain
-   overrides the manual setting; 0 dB with automatic gain off preserves the
-   original recording level. These controls affect poibox's speech recognition.
-   **Device input level** shows the incoming peak level before gain while
-   listening. Its color indicates when the input approaches the digital limit.
+   **Device input level** shows the incoming peak level while listening.
+   Its color indicates when the input approaches the digital limit.
+   Adjust the recording level in your system's audio settings.
    **Live** shows the chatbox preview, device level and session summary. Copy
    recognized text or clear the local preview using the buttons below it.
    The activity indicator shows **Listening** when speech is detected,
@@ -293,8 +295,9 @@ Linux and Direct3D 12 on Windows, without CUDA or ROCm.
 Stop listening and finish downloads before changing devices. Downloads prepares
 separate GPU models with 8-bit matrix weights, keeping Parakeet and Kokoro
 accelerated. It downloads
-the original models (about 1.5 GB) and converts them locally once; existing
-GPU downloads are reused. Other operations retain their original precision.
+the original models (about 2.9 GB) and converts them locally once. Ultra requires
+new speech downloads; existing Kokoro downloads are reused. Other operations
+retain their original precision.
 Switching back reuses your CPU models. Unsupported operations may still run
 on the CPU. One Kokoro upsampling operation also runs on the CPU to avoid
 distorted speech on AMD GPUs. Pronunciation and audio processing stay on the CPU.

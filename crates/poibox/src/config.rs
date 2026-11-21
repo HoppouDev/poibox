@@ -14,10 +14,6 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
 	/// Recording device name; empty or missing picks the first available one.
 	pub device: String,
-	/// Manual recording gain in dB, used when automatic gain is disabled.
-	pub input_gain_db: f32,
-	/// Continuously adjust recording gain toward a consistent speech level.
-	pub auto_input_gain: bool,
 	/// Send recognised text to the VRChat chatbox.
 	pub chatbox: bool,
 	/// Wait for a finished utterance before updating the chatbox and preview.
@@ -53,8 +49,6 @@ impl Default for Config {
 	fn default() -> Self {
 		Self {
 			device: String::new(),
-			input_gain_db: 0.0,
-			auto_input_gain: false,
 			chatbox: true,
 			wait_for_sentence: true,
 			compute_device: Device::Cpu,
@@ -110,12 +104,19 @@ fn path() -> Option<PathBuf> {
 }
 
 #[test]
+fn obsolete_gain_settings_are_ignored_without_resetting_saved_options() {
+	let config: Config = toml::from_str("device = 'Saved recording device'\nchatbox = false\ninput_gain_db = 12.0\nauto_input_gain = true\n").unwrap();
+	assert_eq!(config.device, "Saved recording device");
+	assert!(!config.chatbox);
+	let saved = toml::to_string(&config).unwrap();
+	assert!(!saved.contains("input_gain"));
+}
+
+#[test]
 fn round_trips_every_option_and_fills_missing_fields() {
 	// Every field differs from its default, so a field that isn't saved fails.
 	let config = Config {
 		device: "Recording device".into(),
-		input_gain_db: 12.0,
-		auto_input_gain: true,
 		chatbox: false,
 		wait_for_sentence: false,
 		compute_device: Device::Gpu(1),
@@ -135,8 +136,6 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
-	assert_eq!(partial.input_gain_db, 0.0);
-	assert!(!partial.auto_input_gain);
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);

@@ -7,14 +7,21 @@ Downloads what poibox needs into the data folder
 - `Part`: Parakeet, Silero VAD, Kokoro and eSpeak NG, each with its URL,
   display size, install check and installer. `Paths` gives where each lives;
   the app passes those to `poibox_stt` and `poibox_tts`.
-- `Paths::gpu` defaults to false. GPU mode selects separate FP16 Parakeet and
-  full-precision Kokoro directories, URLs, hashes and displayed sizes; CPU
+- `Paths::gpu` defaults to false. GPU mode selects separate FP32 Parakeet Ultra
+  and full-precision Kokoro directories, URLs, hashes and displayed sizes; CPU
   models remain installed. Silero and eSpeak are shared between both modes.
-  The FP16 archive has no GitHub digest; its SHA-256 was measured locally.
+  Ultra CPU uses the sherpa-onnx INT8 release archive and its GitHub asset digest.
+  GPU uses the upstream FP32 Hugging Face export pinned by revision and per-file
+  SHA-256 in `ultra.rs`, including its external `encoder.weights`, vocabulary,
+  attribution README and English test WAV. Downloads stream into a partial
+  directory; only fully verified files are published before Q8 conversion.
+  The new Ultra directories deliberately do not reuse v2 models.
 - GPU installation then writes atomic `*.q8.onnx` variants using `quantize.rs`:
   constant MatMul/Gemm weights become block-32 weight-only INT8 MatMulNBits;
   other operators retain their precision. Identity aliases are resolved and
   unreferenced floating-point weights are pruned. Metadata is preserved.
+  External FP32 initializers are resolved with checked offsets/lengths from
+  files beside the model, then embedded in Q8 outputs; escaping paths are rejected.
   Existing source downloads are converted without downloading again. Original
   files stay available as references; GPU installation requires all Q8 outputs.
   `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
@@ -42,4 +49,6 @@ Downloads what poibox needs into the data folder
   `libespeak-ng.so.1`. It has zero download size; attempting to install it
   reports the package requirement without downloading a Windows MSI.
 - `installs_espeak` (13 MB, temp folder) and `installs_everything` (about
-  630 MB, real data folder) are ignored tests.
+  635 MB, real data folder) are ignored tests. `installs_speech_model` downloads
+  only speech; set `POIBOX_TEST_GPU=1` for GPU, and `XDG_DATA_HOME` on Linux to
+  isolate validation downloads from the app's data.

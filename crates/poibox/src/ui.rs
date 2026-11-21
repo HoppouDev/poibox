@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, RichText};
 use egui_lucide::Lucide;
 use poibox_fancify::Font;
 use poibox_setup::{Part, State};
-use poibox_stt::{Activity, InputGain};
+use poibox_stt::Activity;
 
 use super::{App, Page, inference, preview};
 use crate::theme::{BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SURFACE0, TEXT};
@@ -319,8 +319,15 @@ impl App {
 		} else {
 			GREEN
 		};
-		level_bar(ui, ((db + 60.0) / 60.0).clamp(0.0, 1.0), color, "Device input level")
-			.on_hover_text("Recording device peak before input gain and recording activation. 0 dBFS is the maximum digital level.");
+		level_bar(
+			ui,
+			((db + 60.0) / 60.0).clamp(0.0, 1.0),
+			color,
+			"Device input level",
+		)
+		.on_hover_text(
+			"Recording device peak before recording activation. Adjust the recording level in your system's audio settings. 0 dBFS is the maximum digital level.",
+		);
 	}
 
 	fn recording_view(&mut self, ui: &mut egui::Ui) {
@@ -332,7 +339,7 @@ impl App {
 		if self.running() {
 			ui.label(
 				RichText::new(
-					"Stop listening to change devices. Gain and activation can be adjusted live.",
+					"Stop listening to change devices. Recording activation can be adjusted while listening.",
 				)
 				.small()
 				.color(PEACH),
@@ -473,41 +480,6 @@ impl App {
 			}
 			ui.add_space(8.0);
 			self.input_meter(ui);
-			ui.add_space(8.0);
-			ui.checkbox(&mut self.config.auto_input_gain, "Automatic input gain")
-				.on_hover_text(
-					"Continuously adjusts the recording level and replaces manual gain.",
-				);
-			ui.add_enabled_ui(!self.config.auto_input_gain, |ui| {
-				ui.label("Input gain");
-				ui.allocate_ui_with_layout(
-					egui::vec2(ui.available_width(), 28.0),
-					egui::Layout::right_to_left(egui::Align::Center),
-					|ui| {
-						ui.add(
-							egui::DragValue::new(&mut self.config.input_gain_db)
-								.range(InputGain::MIN_DB..=InputGain::MAX_DB)
-								.suffix(" dB")
-								.speed(0.2),
-						);
-						ui.spacing_mut().slider_width = ui.available_width();
-						ui.add(
-							egui::Slider::new(
-								&mut self.config.input_gain_db,
-								InputGain::MIN_DB..=InputGain::MAX_DB,
-							)
-							.show_value(false),
-						);
-					},
-				);
-			});
-			ui.label(
-				RichText::new(
-					"0 dB preserves the original level. Gain affects speech detection and recognition.",
-				)
-				.small()
-				.weak(),
-			);
 		});
 	}
 
