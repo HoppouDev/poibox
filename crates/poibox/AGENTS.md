@@ -40,6 +40,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   adapter index). The previous `gpu_acceleration` boolean deserializes through
   a field alias; GPU true becomes adapter 0. Keep selections on CPU-only builds
   so an unavailable saved GPU remains visible and can be changed explicitly.
+  New configs on GPU builds default to adapter 0 (high-performance order);
+  if discovery finds no hardware adapter while idle, `poll()` switches to CPU.
 - `inference.rs` discovers named adapters off the UI thread on startup and
   refresh. `gpu_names.rs` queries Vulkan names on Linux, using Dawn's stable
   high-performance ordering; Windows uses DXGI high-performance preference

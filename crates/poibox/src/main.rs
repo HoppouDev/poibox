@@ -191,6 +191,15 @@ impl App {
 					self.compute_scan = None;
 					match result {
 						Ok(devices) => {
+							// Nothing to accelerate with; CPU-only builds keep saved GPU choices visible.
+							if inference::GPU_SUPPORTED
+								&& self.config.compute_device.is_gpu()
+								&& !devices.iter().any(|info| info.device.is_gpu())
+								&& !self.running()
+							{
+								self.config.compute_device = inference::Device::Cpu;
+								self.sync();
+							}
 							self.compute_devices = devices;
 							self.compute_error.clear();
 						}

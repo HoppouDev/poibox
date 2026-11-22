@@ -57,7 +57,12 @@ impl Default for Config {
 			input_gain_db: 0.0,
 			chatbox: true,
 			wait_for_sentence: true,
-			compute_device: Device::Cpu,
+			// GPU builds start on the high-performance adapter; `App::poll` falls back to CPU without one.
+			compute_device: if crate::inference::GPU_SUPPORTED {
+				Device::Gpu(0)
+			} else {
+				Device::Cpu
+			},
 			cpu_niceness: 19,
 			gpu_priority: GpuPriority::Idle,
 			steamvr_panel: true,
@@ -176,7 +181,10 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);
-	assert_eq!(partial.compute_device, Device::Cpu);
+	assert_eq!(
+		partial.compute_device.is_gpu(),
+		crate::inference::GPU_SUPPORTED
+	);
 	assert_eq!(partial.cpu_niceness, 19);
 	assert_eq!(partial.gpu_priority, GpuPriority::Idle);
 	assert!(partial.steamvr_panel);
