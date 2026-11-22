@@ -34,6 +34,51 @@ fn gain_multiplier(db: f32) -> f32 {
 /// text; matches the chatbox rate limit, so faster would only waste CPU.
 const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
 
+/// Detects the quiet tail VAD waits through before ending a segment, so an interim
+/// decode there doesn't delay the final. Relative to the utterance's loudest
+/// audio, so recording level and gain don't matter.
+#[derive(Default)]
+struct Pause {
+	loudest: f32,
+	quiet: usize,
+}
+
+impl Pause {
+	/// Quiet this long (in samples) counts as a pause.
+	const AFTER: usize = RATE as usize / 4;
+	/// Mean square 20 dB below the loudest chunk.
+	const RATIO: f32 = 0.01;
+
+	/// Feeds one chunk and returns whether speech is currently paused.
+	fn update(&mut self, chunk: &[f32]) -> bool {
+		let power = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len().max(1) as f32;
+		self.loudest = self.loudest.max(power);
+		if power < self.loudest * Self::RATIO {
+			self.quiet += chunk.len();
+		} else {
+			self.quiet = 0;
+		}
+		self.quiet >= Self::AFTER
+	}
+}
+
+#[test]
+fn pauses_follow_relative_quiet_not_absolute_level() {
+	for level in [0.001, 0.5] {
+		let mut pause = Pause::default();
+		let chunk = RATE as usize / 100;
+		for _ in 0..50 {
+			assert!(!pause.update(&vec![level; chunk]));
+		}
+		// Background noise 26 dB below speech, for just under and then at the limit.
+		for _ in 0..Pause::AFTER / chunk - 1 {
+			assert!(!pause.update(&vec![level / 20.0; chunk]));
+		}
+		assert!(pause.update(&vec![level / 20.0; chunk]));
+		assert!(!pause.update(&vec![level; chunk]), "speech resumed");
+	}
+}
+
 /// Current recording device/recognition activity, independent of whether text is emitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -235,6 +280,7 @@ fn transcribe(
 	let mut audio = audio::Audio::default();
 	let mut speech_start = None;
 	let mut since_partial = 0;
+	let mut pause = Pause::default();
 	let drain = |emit: &mut dyn FnMut(&[f32], bool), audio: &mut audio::Audio| {
 		let mut finished = false;
 		while let Some(segment) = vad.front() {
@@ -253,11 +299,14 @@ fn transcribe(
 		if drain(&mut emit, &mut audio) {
 			speech_start = None;
 			since_partial = 0;
+			pause = Pause::default();
 		}
+		let paused = pause.update(&chunk);
 		if vad.detected() {
 			let start = *speech_start.get_or_insert_with(|| audio.onset());
 			since_partial += chunk.len();
-			if since_partial >= PARTIAL_EVERY {
+			// Waits out pauses: they are usually the end, where the final follows.
+			if since_partial >= PARTIAL_EVERY && !paused {
 				since_partial = 0;
 				emit(&audio.interim(start), false);
 			}
@@ -265,6 +314,7 @@ fn transcribe(
 			// Detection ended; a blip too short for a segment must not leak into the next one.
 			since_partial = 0;
 			speech_start = None;
+			pause = Pause::default();
 		}
 		audio.prune(speech_start);
 		on_activity(if vad.detected() {

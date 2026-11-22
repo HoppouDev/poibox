@@ -32,7 +32,10 @@ Audio capture and speech recognition with sherpa-onnx.
   `captures_from_pipewire_default` is
   an ignored live-audio test that needs no models.
   While speech is detected the buffer is re-decoded every 1.5 s for
-  partials; a VAD segment end gives the final.
+  partials; a VAD segment end gives the final. `Pause` defers a due partial
+  while the last 250 ms is 20 dB below the utterance's loudest chunk (relative,
+  so level/gain independent): VAD's trailing silence would otherwise run a
+  ~100 ms partial just before the final. Replay: partials 232→184, WER same.
 - `audio.rs` retains 30 seconds of idle history and all active speech, adding
   800 ms before and 300 ms after native VAD segments. Context stops at previously
   emitted audio so neighboring segments cannot repeat it. Interim decoding
