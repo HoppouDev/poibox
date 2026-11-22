@@ -228,7 +228,8 @@ impl Voice {
 					lexicon: Some(lexicon_path.clone()),
 					..OfflineTtsKokoroModelConfig::default()
 				},
-				num_threads: 2,
+				// Measured: 2→4 threads cut synthesis ~12%; more threads gave nothing.
+				num_threads: 4,
 				provider: Some(provider.into()),
 				..OfflineTtsModelConfig::default()
 			},

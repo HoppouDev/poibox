@@ -53,7 +53,7 @@ def test_instrumentation_fails_closed_when_source_changes() -> None:
     measured = instrument_stt(current, False)
     assert "GainProcessor" not in measured
     assert "audio.finish(" in measured
-    assert "model.num_threads = 2;" in measured
+    assert "model.num_threads = 4;" in measured
     assert "min_silence_duration: 0.5" in measured
     tts = instrument_tts((ROOT / "crates/poibox_tts/src/lib.rs").read_text())
     assert "bench_metrics::first_audio();" in tts
