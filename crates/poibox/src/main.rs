@@ -1,7 +1,7 @@
 // Release builds are GUI apps, so Windows opens no console window; debug builds keep it for logs.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ mod inference;
 mod poi;
 mod preview;
 mod scheduling;
+mod spoken;
 mod theme;
 mod ui;
 
@@ -66,6 +67,10 @@ struct App {
 	send_chatbox: Arc<AtomicBool>,
 	wait_for_sentence: Arc<AtomicBool>,
 	chatbox_per_sentence: Arc<AtomicBool>,
+	/// `chatbox_join_seconds` as `f32` bits.
+	chatbox_join: Arc<AtomicU32>,
+	/// Chatbox text following synthesized speech, kept across utterances.
+	spoken: Arc<Mutex<spoken::Spoken>>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
 	input_level_db: f32,
@@ -109,6 +114,8 @@ impl Default for App {
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
 			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
 			chatbox_per_sentence: Arc::new(AtomicBool::new(config.chatbox_per_sentence)),
+			chatbox_join: Arc::new(AtomicU32::new(config.chatbox_join_seconds.to_bits())),
+			spoken: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
 			input_level_db: f32::NEG_INFINITY,
@@ -274,6 +281,7 @@ impl App {
 		let (typing_chatbox, typing_enabled) = (chatbox.clone(), send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let chatbox_per_sentence = self.chatbox_per_sentence.clone();
+		let (chatbox_join, spoken) = (self.chatbox_join.clone(), self.spoken.clone());
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
@@ -360,14 +368,19 @@ impl App {
 							let on_sentence = per_sentence.then(|| {
 								let (chatbox, send_chatbox, font) =
 									(chatbox.clone(), send_chatbox.clone(), font.clone());
-								// Sentences of this utterance accumulate; the chatbox keeps the newest tail.
-								let mut spoken = String::new();
-								Box::new(move |sentence: &str, delay| {
-									if !spoken.is_empty() {
-										spoken.push(' ');
-									}
-									spoken.push_str(sentence);
-									let message = font.lock().unwrap().apply(&spoken);
+								let (chatbox_join, spoken) = (chatbox_join.clone(), spoken.clone());
+								let mut continues = false;
+								Box::new(move |sentence: &str, delay, length| {
+									let join = f32::from_bits(chatbox_join.load(Ordering::Relaxed));
+									let text = spoken.lock().unwrap().add(
+										sentence,
+										Instant::now() + delay,
+										length,
+										Duration::from_secs_f32(join.max(0.0)),
+										continues,
+									);
+									continues = true;
+									let message = font.lock().unwrap().apply(&text);
 									let (chatbox, send_chatbox) =
 										(chatbox.clone(), send_chatbox.clone());
 									// shortcut: one sleeping thread per sentence; fine at speech rates.
@@ -447,6 +460,8 @@ impl App {
 			.store(self.config.wait_for_sentence, relaxed);
 		self.chatbox_per_sentence
 			.store(self.config.chatbox_per_sentence, relaxed);
+		self.chatbox_join
+			.store(self.config.chatbox_join_seconds.to_bits(), relaxed);
 		*self.font.lock().unwrap() = self.config.font;
 		self.poi_folder
 			.lock()

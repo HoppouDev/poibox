@@ -23,6 +23,8 @@ pub struct Config {
 	pub wait_for_sentence: bool,
 	/// With speech synthesis on, show each sentence in the chatbox as it starts playing.
 	pub chatbox_per_sentence: bool,
+	/// Seconds after spoken text ends within which the next utterance is appended.
+	pub chatbox_join_seconds: f32,
 	/// Compute adapter shared by recognition, VAD and synthesis.
 	#[serde(alias = "gpu_acceleration", deserialize_with = "deserialize_device")]
 	pub compute_device: Device,
@@ -62,6 +64,7 @@ impl Default for Config {
 			chatbox: true,
 			wait_for_sentence: true,
 			chatbox_per_sentence: false,
+			chatbox_join_seconds: 3.0,
 			// GPU builds start on the high-performance adapter; `App::poll` falls back to CPU without one.
 			compute_device: if crate::inference::GPU_SUPPORTED {
 				Device::Gpu(0)
@@ -166,6 +169,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		chatbox: false,
 		wait_for_sentence: false,
 		chatbox_per_sentence: true,
+		chatbox_join_seconds: 5.0,
 		compute_device: Device::Gpu(1),
 		cpu_niceness: 0,
 		gpu_priority: GpuPriority::Normal,

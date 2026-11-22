@@ -3,7 +3,8 @@
 Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
 - `say_then(text, on_sentence)` reports each sentence's original text with the
-  delay until it starts playing (audio already queued on the primary output).
+  delay until it starts playing (audio already queued on the primary output)
+  and its playback length.
   `phonemize` returns sentence text beside phonemes; Kokoro's callbacks arrive
   one per sentence, in order. With no audio, the whole text is reported at once.
   Keep `first = false;` last in the chunk callback: benchmark anchors use it.

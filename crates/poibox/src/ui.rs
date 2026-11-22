@@ -616,6 +616,16 @@ impl App {
 			.on_hover_text(
 				"With speech synthesis on, each sentence is added to the chatbox when its synthesized voice starts, and interim text is not sent. Long text keeps its newest part.",
 			);
+			if self.config.chatbox_per_sentence {
+				ui.add(
+					egui::Slider::new(&mut self.config.chatbox_join_seconds, 0.0..=10.0)
+						.suffix(" s")
+						.text("Join pause"),
+				)
+				.on_hover_text(
+					"A new utterance is added to the shown text while the previous one is still playing, or starts within this long after it ends. Otherwise the chatbox starts over.",
+				);
+			}
 			ui.add_space(6.0);
 			ui.label("Chatbox font");
 			egui::ComboBox::from_id_salt("chatbox font")

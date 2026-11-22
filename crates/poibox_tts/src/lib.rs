@@ -57,8 +57,8 @@ struct Utterance {
 	queued: Instant,
 }
 
-/// Receives each sentence's text and how long until it starts playing.
-pub type OnSentence = Box<dyn FnMut(&str, std::time::Duration) + Send>;
+/// Receives each sentence's text, how long until it starts playing, and how long it plays.
+pub type OnSentence = Box<dyn FnMut(&str, std::time::Duration, std::time::Duration) + Send>;
 
 impl Utterance {
 	fn new(text: &str) -> Self {
@@ -157,7 +157,13 @@ impl Playback {
 							}
 							tracing::info!(utterance = id, path = %path.display(), "sound queued for playback");
 							if let Some(notify) = on_sentence.as_mut() {
-								notify(&text, delay);
+								notify(
+									&text,
+									delay,
+									std::time::Duration::from_secs_f64(
+										samples.len() as f64 / f64::from(rate),
+									),
+								);
 							}
 						}
 						Err(error) => {
@@ -180,8 +186,11 @@ impl Playback {
 				let spoke = std::rc::Rc::new(std::cell::Cell::new(false));
 				let (sentence_notify, sentence_spoke) = (notify.clone(), spoke.clone());
 				// Each sentence plays as soon as it is generated, while later ones are synthesized.
+				let kokoro_rate = voice.tts.sample_rate() as f64;
 				voice.generate(&text, move |chunk, sentence| {
 					let delay = buffered(&outputs);
+					let length =
+						std::time::Duration::from_secs_f64(chunk.len() as f64 / kokoro_rate);
 					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
 						let resampling = Instant::now();
 						let samples = resampler.resample(chunk, true);
@@ -202,14 +211,14 @@ impl Playback {
 					}
 					sentence_spoke.set(true);
 					if let Some(notify) = sentence_notify.borrow_mut().as_mut() {
-						notify(sentence, delay);
+						notify(sentence, delay, length);
 					}
 					first = false;
 				});
 				if !spoke.get()
 					&& let Some(notify) = notify.borrow_mut().as_mut()
 				{
-					notify(&text, std::time::Duration::ZERO);
+					notify(&text, std::time::Duration::ZERO, std::time::Duration::ZERO);
 				}
 				on_stage(None);
 			}

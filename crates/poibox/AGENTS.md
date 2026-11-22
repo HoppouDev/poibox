@@ -35,8 +35,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   on its own thread and `poll()` collects the result. Chatbox text is unchanged.
 - `chatbox_per_sentence` (off by default, live): while speaking, skip interim
   chatbox text and, after each sentence's playback delay (short sleeping
-  thread), send the utterance's sentences so far. `fit()` keeps the newest tail;
-  rate limiting can merge short sentences but never drops one.
+  thread), send the text built by `spoken::Spoken`. It joins sentences of one
+  utterance, and a new utterance that starts before the previous audio ends
+  plus `chatbox_join_seconds` (default 3 s); otherwise it starts over. Kept to
+  `fit()`'s tail; rate limiting can merge short sentences but never drops one.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.
