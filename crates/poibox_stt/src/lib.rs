@@ -518,6 +518,7 @@ fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 		silero_vad: SileroVadModelConfig {
 			model: Some(path.to_string_lossy().into_owned()),
 			threshold: 0.5,
+			// Offline replay (120 trials): 0.4 s raised WER 2.86→3.33% and split 10 utterances.
 			min_silence_duration: 0.5,
 			min_speech_duration: 0.25,
 			window_size: 512,

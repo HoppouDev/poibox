@@ -42,6 +42,10 @@ Audio capture and speech recognition with sherpa-onnx.
   endpoint but does not force a cut. Tests cover long speech, idle bounds,
   overlaps and flushes.
 - `silero_vad.onnx` must sit next to the model directory.
+- `min_silence_duration` stays 0.5 s; it is most of the end-of-speech wait.
+  Offline replay (120 trials, 1,260 words) gave WER 2.86% at 0.5 s, 3.33% at
+  0.4 s and 3.81% at 0.35/0.3 s, with 10/20/20 utterances split at pauses
+  into separate finals (chatbox messages and voice lines).
 - `open()` false replaces audio with silence (push to talk), which also ends
   the current sentence. The lock-free gate is sampled on the capture callback
   and queued with each buffer, so later hand movement cannot erase speech
