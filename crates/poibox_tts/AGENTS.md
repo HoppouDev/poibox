@@ -2,6 +2,10 @@
 
 Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
+- `play_sound(path)` queues an audio file on the same worker as speech, so it
+  plays in order on every output. `decode()` uses symphonia (WAV/PCM, MP3, Ogg
+  Vorbis, FLAC only), mixes to mono and resamples per output. A failed file is
+  logged and skipped.
 - `Playback::start(model_dir, espeak_dir, device, monitor, provider, voice, on_stage)`
   loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
   and opens the output streams;

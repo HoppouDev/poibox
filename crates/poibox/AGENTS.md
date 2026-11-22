@@ -29,6 +29,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Settings the listener thread reads while running (push to talk, chatbox on,
   wait for sentence, hand, distance) are mirrored into atomics by `sync()` every
   frame. Devices, models and speaking are locked while running.
+- `poi.rs`: a final that is only "poi" (case/punctuation ignored) plays a
+  random supported file from `poi_sound_folder` through `Playback::play_sound`
+  instead of speaking. The folder is mirrored live; the rfd folder dialog runs
+  on its own thread and `poll()` collects the result. Chatbox text is unchanged.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.

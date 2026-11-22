@@ -11,6 +11,7 @@ mod diagnostics;
 #[cfg(feature = "gpu")]
 mod gpu_names;
 mod inference;
+mod poi;
 mod preview;
 mod scheduling;
 mod theme;
@@ -40,6 +41,8 @@ struct App {
 	outputs: Vec<String>,
 	compute_devices: Vec<inference::DeviceInfo>,
 	compute_scan: Option<mpsc::Receiver<anyhow::Result<Vec<inference::DeviceInfo>>>>,
+	/// An open native folder dialog for poi samples.
+	poi_picker: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
 	compute_error: String,
 	priority_error: String,
 	applied_priority: (i32, scheduling::GpuPriority),
@@ -63,6 +66,7 @@ struct App {
 	send_chatbox: Arc<AtomicBool>,
 	wait_for_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
+	poi_folder: Arc<Mutex<String>>,
 	input_level_db: f32,
 	level_updated: Instant,
 	paths: Paths,
@@ -94,6 +98,7 @@ impl Default for App {
 			outputs: poibox_tts::output_devices(),
 			compute_devices: vec![inference::DeviceInfo::cpu()],
 			compute_scan: None,
+			poi_picker: None,
 			compute_error: String::new(),
 			priority_error,
 			applied_priority,
@@ -103,6 +108,7 @@ impl Default for App {
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
 			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
 			font: Arc::new(Mutex::new(config.font)),
+			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
 			input_level_db: f32::NEG_INFINITY,
 			level_updated: Instant::now(),
 			config,
@@ -185,6 +191,12 @@ impl App {
 
 	/// Collects initialization results and recording device errors.
 	fn poll(&mut self) {
+		if let Some(picked) = self.poi_picker.as_ref().and_then(|rx| rx.try_recv().ok()) {
+			self.poi_picker = None;
+			if let Some(folder) = picked {
+				self.config.poi_sound_folder = folder.to_string_lossy().into_owned();
+			}
+		}
 		if let Some(scan) = &self.compute_scan {
 			match scan.try_recv() {
 				Ok(result) => {
@@ -259,6 +271,7 @@ impl App {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
+		let poi_folder = self.poi_folder.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -338,7 +351,14 @@ impl App {
 							chatbox.set(&font.apply(&text));
 						}
 						if let Some(playback) = playback.as_ref().filter(|_| is_final) {
-							playback.say(&text);
+							let folder = poi_folder.lock().unwrap().clone();
+							match (!folder.is_empty() && poi::is_poi(&text))
+								.then(|| poi::pick(folder.as_ref()))
+								.flatten()
+							{
+								Some(sound) => playback.play_sound(&sound),
+								None => playback.say(&text),
+							}
 						}
 						*heard.lock().unwrap() = text;
 						ctx.request_repaint();
@@ -391,6 +411,10 @@ impl App {
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
+		self.poi_folder
+			.lock()
+			.unwrap()
+			.clone_from(&self.config.poi_sound_folder);
 		if let Some(listener) = &self.listener {
 			listener.set_input_gain(self.config.input_gain_db);
 		}

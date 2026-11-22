@@ -660,6 +660,34 @@ impl App {
 						}
 					});
 				ui.add_space(6.0);
+				ui.label("Poi sounds");
+				ui.horizontal(|ui| {
+					if ui
+						.add_enabled(self.poi_picker.is_none(), egui::Button::new("Choose folder…"))
+						.clicked()
+					{
+						let (tx, rx) = std::sync::mpsc::channel();
+						self.poi_picker = Some(rx);
+						let ctx = ui.ctx().clone();
+						std::thread::spawn(move || {
+							let _ = tx.send(rfd::FileDialog::new().set_title("Poi sound folder").pick_folder());
+							ctx.request_repaint();
+						});
+					}
+					if !self.config.poi_sound_folder.is_empty() && ui.small_button("Clear").clicked() {
+						self.config.poi_sound_folder.clear();
+					}
+				});
+				ui.label(
+					RichText::new(if self.config.poi_sound_folder.is_empty() {
+						"Choose a folder of WAV, MP3, Ogg or FLAC files. Saying only \"poi\" then plays a random one instead of speaking it.".to_owned()
+					} else {
+						format!("Saying only \"poi\" plays a random sound from {}", self.config.poi_sound_folder)
+					})
+					.small()
+					.weak(),
+				);
+				ui.add_space(6.0);
 				ui.label("Destination");
 				if ui
 					.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device")

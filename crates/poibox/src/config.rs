@@ -48,6 +48,8 @@ pub struct Config {
 	pub monitor_voice: bool,
 	/// Playback device name; empty or missing picks the first available one.
 	pub output_device: String,
+	/// Folder of "poi" samples played instead of speaking a lone "poi"; empty disables it.
+	pub poi_sound_folder: String,
 }
 
 impl Default for Config {
@@ -75,6 +77,7 @@ impl Default for Config {
 			voice_to_vrchat: false,
 			monitor_voice: false,
 			output_device: String::new(),
+			poi_sound_folder: String::new(),
 		}
 	}
 }
@@ -172,6 +175,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		voice_to_vrchat: true,
 		monitor_voice: true,
 		output_device: "Playback device".into(),
+		poi_sound_folder: "/poi sounds".into(),
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);

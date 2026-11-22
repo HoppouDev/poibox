@@ -50,6 +50,8 @@ pub struct Playback {
 struct Utterance {
 	id: u64,
 	text: String,
+	/// Plays this audio file instead of speaking `text`.
+	sound: Option<std::path::PathBuf>,
 	queued: Instant,
 }
 
@@ -59,6 +61,7 @@ impl Utterance {
 		Self {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			text: text.to_owned(),
+			sound: None,
 			queued: Instant::now(),
 		}
 	}
@@ -124,7 +127,34 @@ impl Playback {
 			// The Kokoro callback must be 'static; it runs on this thread during generation.
 			let outputs = std::rc::Rc::new(outputs);
 			for utterance in rx {
-				let Utterance { id, text, queued } = utterance;
+				let Utterance {
+					id,
+					text,
+					sound,
+					queued,
+				} = utterance;
+				if let Some(path) = sound {
+					match decode(&path) {
+						Ok((samples, rate)) => {
+							for (_, queue, output_rate) in outputs.iter() {
+								let Some(resampler) =
+									LinearResampler::create(rate as i32, *output_rate as i32)
+								else {
+									continue;
+								};
+								queue
+									.lock()
+									.unwrap()
+									.extend(resampler.resample(&samples, true));
+							}
+							tracing::info!(utterance = id, path = %path.display(), "sound queued for playback");
+						}
+						Err(error) => {
+							tracing::warn!(path = %path.display(), "could not play sound: {error:#}")
+						}
+					}
+					continue;
+				}
 				let _span = tracing::info_span!("speech", utterance = id).entered();
 				tracing::info!(
 					utterance = id,
@@ -174,6 +204,98 @@ impl Playback {
 			"speech queued"
 		);
 		let _ = self.tx.send(utterance);
+	}
+
+	/// Queues an audio file (WAV, MP3, Ogg Vorbis or FLAC) after anything already queued.
+	pub fn play_sound(&self, path: &Path) {
+		let _ = self.tx.send(Utterance {
+			sound: Some(path.to_owned()),
+			..Utterance::new("")
+		});
+	}
+}
+
+/// Decodes an audio file to mono samples at its own rate.
+fn decode(path: &Path) -> anyhow::Result<(Vec<f32>, u32)> {
+	use symphonia::core::{
+		codecs::audio::AudioDecoderOptions,
+		errors::Error,
+		formats::{FormatOptions, TrackType, probe::Hint},
+		io::MediaSourceStream,
+		meta::MetadataOptions,
+	};
+	let file = std::fs::File::open(path)?;
+	let mut hint = Hint::new();
+	if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
+		hint.with_extension(extension);
+	}
+	let mut format = symphonia::default::get_probe().probe(
+		&hint,
+		MediaSourceStream::new(Box::new(file), Default::default()),
+		FormatOptions::default(),
+		MetadataOptions::default(),
+	)?;
+	let track = format
+		.default_track(TrackType::Audio)
+		.context("no audio track")?;
+	let track_id = track.id;
+	let params = track
+		.codec_params
+		.as_ref()
+		.and_then(|p| p.audio())
+		.context("no audio parameters")?;
+	let mut decoder = symphonia::default::get_codecs()
+		.make_audio_decoder(params, &AudioDecoderOptions::default())?;
+	let (mut mono, mut rate) = (Vec::new(), 0);
+	let mut interleaved = Vec::new();
+	while let Some(packet) = format.next_packet()? {
+		if packet.track_id != track_id {
+			continue;
+		}
+		let buffer = match decoder.decode(&packet) {
+			Ok(buffer) => buffer,
+			Err(Error::DecodeError(_)) => continue,
+			Err(error) => return Err(error.into()),
+		};
+		rate = buffer.spec().rate();
+		let channels = buffer.spec().channels().count().max(1);
+		interleaved.resize(buffer.samples_interleaved(), 0.0f32);
+		buffer.copy_to_slice_interleaved(&mut interleaved);
+		mono.extend(
+			interleaved
+				.chunks(channels)
+				.map(|frame| frame.iter().sum::<f32>() / channels as f32),
+		);
+	}
+	ensure!(rate > 0 && !mono.is_empty(), "no audio decoded");
+	Ok((mono, rate))
+}
+
+#[test]
+fn decodes_stereo_wav_to_mono_at_its_rate() {
+	let frames: [[i16; 2]; 3] = [[16384, 0], [-16384, -16384], [0, 32767]];
+	let data: Vec<u8> = frames
+		.iter()
+		.flatten()
+		.flat_map(|s| s.to_le_bytes())
+		.collect();
+	let mut wav = b"RIFF".to_vec();
+	wav.extend((36 + data.len() as u32).to_le_bytes());
+	wav.extend(b"WAVEfmt ");
+	for field in [16u32, 1 | 2 << 16, 22050, 22050 * 4, 4 | 16 << 16] {
+		wav.extend(field.to_le_bytes());
+	}
+	wav.extend(b"data");
+	wav.extend((data.len() as u32).to_le_bytes());
+	wav.extend(data);
+	let path = std::env::temp_dir().join(format!("poibox-decode-{}.wav", std::process::id()));
+	std::fs::write(&path, wav).unwrap();
+	let (mono, rate) = decode(&path).unwrap();
+	std::fs::remove_file(path).unwrap();
+	assert_eq!(rate, 22050);
+	assert_eq!(mono.len(), 3);
+	for (actual, expected) in mono.iter().zip([0.25, -0.5, 0.5]) {
+		assert!((actual - expected).abs() < 0.001, "{mono:?}");
 	}
 }
 
