@@ -269,6 +269,7 @@ impl App {
 			self.gpu_profile = Some((self.config.compute_device, self.config.gpu_priority));
 		}
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
+		let (typing_chatbox, typing_enabled) = (chatbox.clone(), send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
@@ -364,6 +365,10 @@ impl App {
 						ctx.request_repaint();
 					},
 					move |next| {
+						// Typing while speech is heard or transcribed, if text will follow.
+						typing_chatbox.set_typing(
+							typing_enabled.load(Ordering::Relaxed) && next != Activity::Waiting,
+						);
 						let mut current = activity.lock().unwrap();
 						if *current != next {
 							*current = next;
@@ -408,6 +413,9 @@ impl App {
 		let relaxed = Ordering::Relaxed;
 		self.hand_to_talk.store(self.config.hand_to_talk, relaxed);
 		self.send_chatbox.store(self.config.chatbox, relaxed);
+		if !self.config.chatbox {
+			self.chatbox.set_typing(false);
+		}
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;

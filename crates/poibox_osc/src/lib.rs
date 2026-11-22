@@ -19,21 +19,32 @@ pub const MIN_INTERVAL: Duration = Duration::from_millis(1500);
 /// anything not yet sent.
 pub struct Chatbox {
 	tx: watch::Sender<String>,
+	typing: watch::Sender<bool>,
 }
 
 impl Chatbox {
 	pub fn new() -> Self {
 		let (tx, rx) = watch::channel(String::new());
+		let (typing, typing_rx) = watch::channel(false);
 		std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread()
 				.enable_all()
 				.build();
 			match runtime {
-				Ok(runtime) => runtime.block_on(run(rx)),
+				Ok(runtime) => runtime.block_on(run(rx, typing_rx)),
 				Err(e) => tracing::error!("failed to start OSC runtime: {e}"),
 			}
 		});
-		Self { tx }
+		Self { tx, typing }
+	}
+
+	/// Shows or hides VRChat's typing indicator; only changes are sent.
+	pub fn set_typing(&self, typing: bool) {
+		self.typing.send_if_modified(|current| {
+			let changed = *current != typing;
+			*current = typing;
+			changed
+		});
 	}
 
 	/// Queues new text. Unchanged text is not resent, so once speech stops the
@@ -56,11 +67,33 @@ impl Default for Chatbox {
 	}
 }
 
-async fn run(mut rx: watch::Receiver<String>) {
+async fn run(rx: watch::Receiver<String>, typing: watch::Receiver<bool>) {
 	let osc = match VRChatOsc::new(None).await {
 		Ok(osc) => osc,
 		Err(e) => return tracing::error!("failed to start OSC: {e}"),
 	};
+	// Separate tasks, so the text rate limit never delays the indicator.
+	tokio::join!(send_text(&osc, rx), send_typing(&osc, typing));
+	osc.shutdown().await;
+}
+
+/// Ends when the `Chatbox` is dropped.
+async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
+	while rx.changed().await.is_ok() {
+		let message = OscMessage {
+			addr: "/chatbox/typing".into(),
+			args: vec![OscType::Bool(*rx.borrow_and_update())],
+		};
+		if let Err(e) = osc
+			.send(OscPacket::Message(message), "VRChat-Client-*")
+			.await
+		{
+			tracing::warn!("typing indicator send failed: {e}");
+		}
+	}
+}
+
+async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
 	// Resends of text that reached no client, so a sentence spoken before
 	// discovery finishes isn't lost, without stale text appearing much later.
 	let mut retries = 0;
@@ -91,7 +124,6 @@ async fn run(mut rx: watch::Receiver<String>) {
 		}
 		tokio::time::sleep(MIN_INTERVAL).await;
 	}
-	osc.shutdown().await;
 }
 
 /// Keeps the newest text within the character and explicit-line limits.

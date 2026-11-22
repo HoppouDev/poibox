@@ -12,4 +12,8 @@ Rate-limited sender for the VRChat chatbox over OSC.
   sound) at most every `MIN_INTERVAL` (1.5 s). VRChat documents no exact
   limit.
 - If no VRChat client is found yet, the text is retried up to 5 times.
+- `set_typing(bool)` is a second latest-wins channel sending
+  `/chatbox/typing [bool]` on its own task (joined with the text task), so the
+  text rate limit never delays it. The app sets it while STT activity is not
+  `Waiting` and chatbox output is on; disabling chatbox output clears it.
 - The chatbox hides on its own once updates stop, so nothing is cleared.

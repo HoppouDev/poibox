@@ -257,6 +257,8 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    may change meaning. Disable this setting for interim updates.
    Pauses determine sentence boundaries;
    continuous speech can be split after 15 seconds.
+   While chatbox output is on, VRChat shows its typing indicator above you
+   while poibox hears and transcribes speech.
    **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
    Look-alike replaces 35 upper/lowercase letters with matching Unicode
    alternatives, preserving capitalization and leaving other letters unchanged.
