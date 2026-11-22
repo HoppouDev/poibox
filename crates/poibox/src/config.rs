@@ -64,7 +64,7 @@ impl Default for Config {
 				Device::Cpu
 			},
 			cpu_niceness: 19,
-			gpu_priority: GpuPriority::Idle,
+			gpu_priority: GpuPriority::Low,
 			steamvr_panel: true,
 			font: Font::default(),
 			hand_to_talk: true,
@@ -186,7 +186,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		crate::inference::GPU_SUPPORTED
 	);
 	assert_eq!(partial.cpu_niceness, 19);
-	assert_eq!(partial.gpu_priority, GpuPriority::Idle);
+	assert_eq!(partial.gpu_priority, GpuPriority::Low);
 	assert!(partial.steamvr_panel);
 	assert!(!partial.voice_to_vrchat);
 	assert!(!partial.monitor_voice);

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GpuPriority {
-	#[default]
 	Idle,
+	#[default]
 	Low,
 	Normal,
 }
@@ -94,7 +94,8 @@ pub fn apply(niceness: i32, gpu: GpuPriority) -> anyhow::Result<()> {
 
 #[test]
 fn friendly_default_limits_gpu_batches() {
-	assert_eq!(GpuPriority::default(), GpuPriority::Idle);
+	assert_eq!(GpuPriority::default(), GpuPriority::Low);
+	assert_eq!(GpuPriority::Low.batch_size(), 4);
 	assert_eq!(GpuPriority::Idle.batch_size(), 1);
 	assert_eq!(GpuPriority::Normal.batch_size(), 16);
 	assert!(apply(-1, GpuPriority::Idle).is_err());

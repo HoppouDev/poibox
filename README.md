@@ -327,8 +327,9 @@ default graphics adapter.
 ## Compute scheduling
 
 The **Compute** tab controls process priority and GPU work submission. Defaults
-favor VRChat: CPU niceness 19, the smallest GPU batches, and idle GPU scheduling
-on Windows. Inference workers sleep between jobs instead of busy-spinning.
+favor VRChat: CPU niceness 19, small GPU batches (four dispatches), and
+below-normal GPU scheduling on Windows. Inference workers sleep between jobs
+instead of busy-spinning.
 These settings can increase transcription latency when the system is busy.
 
 On Linux, set **CPU niceness** from 0 (normal priority) to 19 (most considerate).
