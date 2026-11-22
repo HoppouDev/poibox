@@ -138,23 +138,46 @@ def instrument_tts(source: str) -> str:
     )
     source = replace(source, loop, loop + "\n\t\t\t\tbench_metrics::tts_received();")
     source = replace(source, send, "bench_metrics::tts_sent();\n\t\t" + send)
+    if "Some(callback)" not in source:
+        # Historical engine: the complete waveform is queued at once.
+        source = replace(
+            source,
+            'let audio = self\n\t\t\t.tts\n\t\t\t.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>);',
+            'let audio = bench_metrics::measure("kokoro", || self.tts.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>));',
+        )
+        source = replace(
+            source,
+            "let samples = resampler.resample(audio.samples(), true);",
+            'let samples = bench_metrics::measure("resample_output", || resampler.resample(audio.samples(), true));\n\t\t\t\tbench_metrics::audio(&samples);',
+        )
+        enqueue = (
+            "queue.lock().unwrap().extend(samples);"
+            if "queue.lock().unwrap().extend(samples);" in source
+            else "output.extend(samples);"
+        )
+        return replace(
+            source, enqueue, enqueue + "\n\t\t\t\tbench_metrics::ready(&text);"
+        )
+    # Streaming engine: synthesis is ready when its first sentence is queued.
     source = replace(
         source,
-        'let audio = self\n\t\t\t.tts\n\t\t\t.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>);',
-        'let audio = bench_metrics::measure("kokoro", || self.tts.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>));',
+        'let audio = self.tts.generate_with_config("", &config, Some(callback));',
+        'let audio = bench_metrics::measure("kokoro", || self.tts.generate_with_config("", &config, Some(callback)));',
     )
     source = replace(
         source,
-        "let samples = resampler.resample(audio.samples(), true);",
-        'let samples = bench_metrics::measure("resample_output", || resampler.resample(audio.samples(), true));\n\t\t\t\tbench_metrics::audio(&samples);',
-    )
-    enqueue = (
-        "queue.lock().unwrap().extend(samples);"
-        if "queue.lock().unwrap().extend(samples);" in source
-        else "output.extend(samples);"
+        "let samples = resampler.resample(chunk, true);",
+        'let samples = bench_metrics::measure("resample_output", || resampler.resample(chunk, true));\n\t\t\t\t\t\tbench_metrics::audio(&samples);',
     )
     source = replace(
-        source, enqueue, enqueue + "\n\t\t\t\tbench_metrics::ready(&text);"
+        source,
+        "output.extend(samples);",
+        "output.extend(samples);\n\t\t\t\t\t\tif first {\n\t\t\t\t\t\t\tbench_metrics::first_audio();\n\t\t\t\t\t\t}",
+    )
+    source = replace(
+        source,
+        "first = false;\n\t\t\t\t});",
+        "first = false;\n\t\t\t\t});\n\t\t\t\tbench_metrics::finished();",
     )
     return source
 

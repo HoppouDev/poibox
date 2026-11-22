@@ -9,6 +9,11 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   Dropping the `Playback` ends both.
 - `monitor` optionally opens a second output. One model generates each sentence
   once; independent resamplers and queues feed both devices at their own rates.
+- Kokoro runs one sentence per batch. `Voice::generate`'s callback resamples
+  and queues each sentence as soon as it exists, so playback starts while later
+  sentences are synthesized. The callback must be `'static`; outputs are in an
+  `Rc` owned by the worker thread. `speaks_every_word` checks that several
+  chunks add up to the returned waveform.
   Identical primary/monitor names open only one stream. The ignored
   `monitors_voice_while_sending_to_vrchat` test checks both destinations using
   a private virtual recording device and a private 44.1 kHz stereo monitor sink.

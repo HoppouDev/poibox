@@ -121,6 +121,8 @@ impl Playback {
 		on_stage(None);
 		// Ends once the Playback is dropped and the channel closes.
 		std::thread::spawn(move || {
+			// The Kokoro callback must be 'static; it runs on this thread during generation.
+			let outputs = std::rc::Rc::new(outputs);
 			for utterance in rx {
 				let Utterance { id, text, queued } = utterance;
 				let _span = tracing::info_span!("speech", utterance = id).entered();
@@ -130,10 +132,13 @@ impl Playback {
 					"speech synthesis started"
 				);
 				on_stage(Some("Synthesizing speech"));
-				if let Some(audio) = voice.generate(&text) {
+				let outputs = outputs.clone();
+				let mut first = true;
+				// Each sentence plays as soon as it is generated, while later ones are synthesized.
+				voice.generate(&text, move |chunk| {
 					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
 						let resampling = Instant::now();
-						let samples = resampler.resample(audio.samples(), true);
+						let samples = resampler.resample(chunk, true);
 						let resample_ms = resampling.elapsed().as_secs_f64() * 1000.;
 						let mut output = queue.lock().unwrap();
 						let buffered_ms = output.len() as f64 * 1000. / f64::from(*rate);
@@ -142,13 +147,15 @@ impl Playback {
 						tracing::info!(
 							utterance = id,
 							output = output_index,
+							first,
 							resample_ms,
 							buffered_ms,
 							since_queued_ms = queued.elapsed().as_secs_f64() * 1000.,
 							"speech ready for playback"
 						);
 					}
-				}
+					first = false;
+				});
 				on_stage(None);
 			}
 		});
@@ -258,7 +265,12 @@ impl Voice {
 		})
 	}
 
-	fn generate(&self, text: &str) -> Option<sherpa_onnx::GeneratedAudio> {
+	/// Synthesizes `text`, passing each sentence's samples to `on_chunk` as soon as it is ready.
+	fn generate(
+		&self,
+		text: &str,
+		mut on_chunk: impl FnMut(&[f32]) + 'static,
+	) -> Option<sherpa_onnx::GeneratedAudio> {
 		let pronunciation = Instant::now();
 		let sentences = self.phonemize(text);
 		let phonemize_ms = pronunciation.elapsed().as_secs_f64() * 1000.;
@@ -272,9 +284,11 @@ impl Voice {
 			..GenerationConfig::default()
 		};
 		let inference = Instant::now();
-		let audio = self
-			.tts
-			.generate_with_config("", &config, None::<fn(&[f32], f32) -> bool>);
+		let callback = move |chunk: &[f32], _progress: f32| {
+			on_chunk(chunk);
+			true
+		};
+		let audio = self.tts.generate_with_config("", &config, Some(callback));
 		let inference_ms = inference.elapsed().as_secs_f64() * 1000.;
 		tracing::info!(
 			phonemize_ms,
@@ -415,9 +429,16 @@ fn speaks_every_word() {
 			phonemes.chars().filter(|c| c.is_alphabetic()).count() > 4,
 			"{text}"
 		);
-		assert!(voice.generate(text).is_some(), "{text}");
+		assert!(voice.generate(text, |_| {}).is_some(), "{text}");
 	}
-	let audio = voice.generate(text).unwrap();
+	// Sentences stream separately and together form the complete waveform.
+	let chunks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+	let collected = chunks.clone();
+	let audio = voice
+		.generate(text, move |chunk| collected.borrow_mut().push(chunk.len()))
+		.unwrap();
+	assert!(chunks.borrow().len() > 1, "{:?}", chunks.borrow());
+	assert_eq!(chunks.borrow().iter().sum::<usize>(), audio.samples().len());
 	assert!(audio.samples().len() > audio.sample_rate() as usize * 3);
 	let wav = std::env::temp_dir().join("kokoro.wav");
 	assert!(audio.save(&wav.to_string_lossy()));
@@ -447,8 +468,8 @@ fn gpu_speech_matches_cpu_levels() {
 		"Hello from Hoppou.",
 		"The quick brown fox jumps over the lazy dog.",
 	] {
-		let reference = cpu.generate(text).unwrap();
-		let actual = gpu.generate(text).unwrap();
+		let reference = cpu.generate(text, |_| {}).unwrap();
+		let actual = gpu.generate(text, |_| {}).unwrap();
 		let rms = |samples: &[f32]| {
 			(samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64)
 				.sqrt()
@@ -504,7 +525,7 @@ fn synthesizes_selected_english_voices() {
 		let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider, preset).unwrap();
 		assert!(VOICES.iter().all(|v| v.id < voice.tts.num_speakers()));
 		let audio = voice
-			.generate("Please leave the water in the car.")
+			.generate("Please leave the water in the car.", |_| {})
 			.unwrap();
 		assert!(
 			audio.samples().len() > audio.sample_rate() as usize / 4,
@@ -535,7 +556,7 @@ fn times_short_synthesis() {
 	.unwrap();
 	for repeat in 1..=3 {
 		let started = Instant::now();
-		let audio = voice.generate("Hello.").unwrap();
+		let audio = voice.generate("Hello.", |_| {}).unwrap();
 		println!(
 			"Hello repeat {repeat}: {:.1} ms, {} samples",
 			started.elapsed().as_secs_f64() * 1000.,

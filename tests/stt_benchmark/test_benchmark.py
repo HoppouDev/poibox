@@ -56,7 +56,8 @@ def test_instrumentation_fails_closed_when_source_changes() -> None:
     assert "model.num_threads = 2;" in measured
     assert "min_silence_duration: 0.5" in measured
     tts = instrument_tts((ROOT / "crates/poibox_tts/src/lib.rs").read_text())
-    assert "bench_metrics::ready(&text)" in tts
+    assert "bench_metrics::first_audio();" in tts
+    assert "bench_metrics::finished();" in tts
     assert "speed: 1.0," in tts
     assert "voice.tts.sample_rate()," in tts
     assert len(OLD) == 40

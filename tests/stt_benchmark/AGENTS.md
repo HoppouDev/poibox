@@ -33,15 +33,18 @@ required. VAD, partial decoding and model selection use engine defaults;
 manual input gain is neutral (0 dB). Its cost is included in capture/downmix.
 The GUI and OSC path are excluded; chatbox truncation is not ASR accuracy.
 
-Round trip starts on the first dataset frame's CPAL-predicted playback timestamp,
-including any silence in the original file. It ends when all final synthesized
-PCM is resampled and queued. It measures readiness, not the time to listen to the
-whole generated utterance. Startup/model loading is measured separately. Nested
-stage timings overlap and must not be summed. Saves all final/partial events,
-per-call counts/totals, paired accuracy differences and synthesized WAVs. Missing
-speech is a failure/empty output, never a zero-latency success. Model hashes and
-revision/settings are saved. These are short read-speech diagnostics, not proof
-of conversational microphone accuracy; expand the subset for release decisions.
+Round trip starts on the first dataset frame's CPAL-predicted playback
+timestamp, including any silence in the original file. It ends when synthesized
+PCM is first resampled and queued: the first sentence for the current streaming
+engine (`first_audio`; `finished` ends the trial after the last sentence), the
+whole waveform for the historical engine (`ready`). It measures readiness, not
+the time to listen to the whole generated utterance. Startup/model loading is
+measured separately. Nested stage timings overlap and must not be summed. Saves
+all final/partial events, per-call counts/totals, paired accuracy differences
+and synthesized WAVs. Missing speech is a failure/empty output, never a
+zero-latency success. Model hashes and revision/settings are saved. These are
+short read-speech diagnostics, not proof of conversational microphone accuracy;
+expand the subset for release decisions.
 
 For a focused diagnostic, use `run --quality test-other/quiet --repeats 2`.
 Captured input WAVs and VAD segment/decode lengths distinguish transport loss,

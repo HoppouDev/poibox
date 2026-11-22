@@ -154,6 +154,26 @@ pub fn ready(_text: &str) {
 		s.last_event = Some(Instant::now());
 	}
 }
+/// The first sentence of a streamed utterance is queued for playback.
+pub fn first_audio() {
+	let mut s = state().lock().unwrap();
+	if s.enabled
+		&& let Some(start) = s.start
+	{
+		s.result
+			.synthesis_ready_ms
+			.push(start.elapsed().as_secs_f64() * 1000.);
+		s.last_event = Some(Instant::now());
+	}
+}
+/// A streamed utterance has queued all of its sentences.
+pub fn finished() {
+	let mut s = state().lock().unwrap();
+	if s.enabled && s.start.is_some() {
+		s.pending = s.pending.saturating_sub(1);
+		s.last_event = Some(Instant::now());
+	}
+}
 pub fn settled() -> bool {
 	let s = state().lock().unwrap();
 	s.pending == 0
