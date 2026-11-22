@@ -33,7 +33,7 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   random supported file from `poi_sound_folder` through `Playback::play_sound`
   instead of speaking. The folder is mirrored live; the rfd folder dialog runs
   on its own thread and `poll()` collects the result. Chatbox text is unchanged.
-- `chatbox_per_sentence` (off by default, live): while speaking, skip interim
+- `chatbox_per_sentence` (on by default, live): while speaking, skip interim
   chatbox text and, after each sentence's playback delay (short sleeping
   thread), send the text built by `spoken::Spoken`. It joins sentences of one
   utterance, and a new utterance that starts before the previous audio ends

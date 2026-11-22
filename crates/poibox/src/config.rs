@@ -63,7 +63,7 @@ impl Default for Config {
 			input_gain_db: 0.0,
 			chatbox: true,
 			wait_for_sentence: true,
-			chatbox_per_sentence: false,
+			chatbox_per_sentence: true,
 			chatbox_join_seconds: 3.0,
 			// GPU builds start on the high-performance adapter; `App::poll` falls back to CPU without one.
 			compute_device: if crate::inference::GPU_SUPPORTED {
@@ -168,7 +168,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		input_gain_db: 12.0,
 		chatbox: false,
 		wait_for_sentence: false,
-		chatbox_per_sentence: true,
+		chatbox_per_sentence: false,
 		chatbox_join_seconds: 5.0,
 		compute_device: Device::Gpu(1),
 		cpu_niceness: 0,
