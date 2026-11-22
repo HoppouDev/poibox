@@ -14,46 +14,42 @@ impl VrchatOutput {
 		&self.output_name
 	}
 
+	/// Reuses or creates the persistent virtual device, and installs a PipeWire
+	/// fragment so it exists from login. Wine lists devices only when a game
+	/// starts, so a device created later is invisible to an already running VRChat.
 	#[cfg(target_os = "linux")]
 	pub fn new() -> anyhow::Result<Self> {
 		anyhow::ensure!(
 			cpal::default_host().id() == cpal::HostId::PipeWire,
 			"Direct VRChat audio output requires PipeWire. Disable direct output to select a playback device manually."
 		);
-		let sink = format!("poibox_vrchat_{}", std::process::id());
-		let mut output = Self {
-			output_name: format!("poibox Playback Device ({})", std::process::id()),
+		let output = Self {
+			output_name: PLAYBACK_NAME.into(),
 			modules: Vec::new(),
 		};
-		let module = pactl(&[
-			"load-module",
-			"module-null-sink",
-			&format!("sink_name={sink}"),
-			&format!(
-				"sink_properties='device.description=\"{}\" priority.session=0'",
-				output.output_name
-			),
-			"rate=48000",
-			"channels=1",
-			"channel_map=mono",
-		])?;
-		output
-			.modules
-			.push(module.parse().context("invalid virtual sink module ID")?);
-		let module = pactl(&[
-			"load-module",
-			"module-remap-source",
-			&format!("master={sink}.monitor"),
-			&format!("source_name={sink}_mic"),
-			"source_properties='device.description=\"poibox Recording Device\" priority.session=0'",
-			"channels=1",
-			"channel_map=mono",
-		])?;
-		output.modules.push(
-			module
-				.parse()
-				.context("invalid virtual recording device module ID")?,
-		);
+		// Older versions named the device per process and leaked it when killed.
+		for (id, args) in modules()? {
+			if let Some(pid) = legacy_owner(&args)
+				&& !std::path::Path::new(&format!("/proc/{pid}")).exists()
+			{
+				// A remap source may already be gone with its sink.
+				let _ = pactl(&["unload-module", &id]);
+			}
+		}
+		if !pactl(&["list", "short", "sources"])?
+			.lines()
+			.any(|line| line.split('\t').nth(1) == Some(SOURCE))
+		{
+			for args in MODULES {
+				pactl(&[&["load-module"], args].concat())?;
+			}
+		}
+		if let Some(path) = login_config()
+			&& let Err(error) = std::fs::create_dir_all(path.parent().unwrap())
+				.and_then(|()| std::fs::write(&path, login_config_text()))
+		{
+			tracing::warn!(%error, "could not keep the poibox recording device after login");
+		}
 		// PipeWire publishes the new nodes asynchronously after loading the modules.
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
 		while !crate::output_devices().contains(&output.output_name) {
@@ -64,6 +60,32 @@ impl VrchatOutput {
 			std::thread::sleep(std::time::Duration::from_millis(25));
 		}
 		Ok(output)
+	}
+
+	/// Removes the persistent virtual device and its login fragment.
+	#[cfg(target_os = "linux")]
+	pub fn remove() -> anyhow::Result<()> {
+		if let Some(path) = login_config() {
+			match std::fs::remove_file(path) {
+				Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+				_ => {}
+			}
+		}
+		let mut ours: Vec<_> = modules()?
+			.into_iter()
+			.filter(|(_, args)| args.contains("poibox_vrchat") && legacy_owner(args).is_none())
+			.collect();
+		// Unload the recording device before the sink it reads from.
+		ours.sort_by_key(|(_, args)| !args.contains("master="));
+		for (id, _) in ours {
+			pactl(&["unload-module", &id])?;
+		}
+		Ok(())
+	}
+
+	#[cfg(not(target_os = "linux"))]
+	pub fn remove() -> anyhow::Result<()> {
+		Ok(())
 	}
 
 	#[cfg(windows)]
@@ -81,6 +103,88 @@ impl VrchatOutput {
 			"Direct VRChat audio output is supported on Linux with PipeWire and Windows with VB-CABLE."
 		)
 	}
+}
+
+#[cfg(target_os = "linux")]
+const SOURCE: &str = "poibox_vrchat_mic";
+#[cfg(target_os = "linux")]
+const PLAYBACK_NAME: &str = "poibox Playback Device";
+/// `load-module` arguments, shared by pactl and the login fragment.
+#[cfg(target_os = "linux")]
+const MODULES: [&[&str]; 2] = [
+	&[
+		"module-null-sink",
+		"sink_name=poibox_vrchat",
+		"sink_properties='device.description=\"poibox Playback Device\" priority.session=0'",
+		"rate=48000",
+		"channels=1",
+		"channel_map=mono",
+	],
+	&[
+		"module-remap-source",
+		"master=poibox_vrchat.monitor",
+		"source_name=poibox_vrchat_mic",
+		"source_properties='device.description=\"poibox Recording Device\" priority.session=0'",
+		"channels=1",
+		"channel_map=mono",
+	],
+];
+
+#[cfg(target_os = "linux")]
+fn modules() -> anyhow::Result<Vec<(String, String)>> {
+	Ok(pactl(&["list", "short", "modules"])?
+		.lines()
+		.filter_map(|line| {
+			let mut fields = line.split('\t');
+			let id = fields.next()?.to_owned();
+			Some((id, fields.nth(1).unwrap_or_default().to_owned()))
+		})
+		.collect())
+}
+
+/// The process ID in an older per-process module's `poibox_vrchat_<pid>` name.
+#[cfg(target_os = "linux")]
+fn legacy_owner(args: &str) -> Option<u32> {
+	let (_, rest) = args.split_once("poibox_vrchat_")?;
+	let digits = rest
+		.find(|c: char| !c.is_ascii_digit())
+		.unwrap_or(rest.len());
+	rest[..digits].parse().ok()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn recognizes_only_legacy_per_process_modules() {
+	assert_eq!(
+		legacy_owner("sink_name=poibox_vrchat_61322 rate=48000"),
+		Some(61322)
+	);
+	assert_eq!(
+		legacy_owner("master=poibox_vrchat_702923.monitor source_name=poibox_vrchat_702923_mic"),
+		Some(702923)
+	);
+	for args in MODULES {
+		assert_eq!(legacy_owner(&args.join(" ")), None);
+	}
+}
+
+#[cfg(target_os = "linux")]
+fn login_config() -> Option<std::path::PathBuf> {
+	Some(dirs::config_dir()?.join("pipewire/pipewire-pulse.conf.d/poibox.conf"))
+}
+
+#[cfg(target_os = "linux")]
+fn login_config_text() -> String {
+	let commands: String = MODULES
+		.iter()
+		.map(|args| {
+			let args = args.join(" ").replace('"', "\\\"");
+			format!("    {{ cmd = \"load-module\" args = \"{args}\" flags = [ \"nofail\" ] }}\n")
+		})
+		.collect();
+	format!(
+		"# Created by poibox for its VRChat recording device. Disable direct VRChat output in poibox to remove.\npulse.cmd = [\n{commands}]\n"
+	)
 }
 
 #[cfg(target_os = "linux")]
@@ -121,19 +225,29 @@ fn creates_and_removes_virtual_recording_device() {
 	let _lock = ROUTING_TEST_LOCK.lock().unwrap();
 	let default_source = pactl(&["get-default-source"]).unwrap();
 	let default_sink = pactl(&["get-default-sink"]).unwrap();
+	// Leave a device the user already set up in place.
+	let existed = login_config().unwrap().exists();
 	let route = VrchatOutput::new().unwrap();
+	let again = VrchatOutput::new().unwrap();
 	assert!(crate::output_devices().contains(&route.output_name));
 	assert_eq!(pactl(&["get-default-source"]).unwrap(), default_source);
 	assert_eq!(pactl(&["get-default-sink"]).unwrap(), default_sink);
-	let source = format!("poibox_vrchat_{}_mic", std::process::id());
+	let source = SOURCE;
+	let listed = pactl(&["list", "short", "modules"]).unwrap();
+	assert_eq!(
+		listed.matches("poibox_vrchat_mic").count(),
+		1,
+		"reuse must not duplicate"
+	);
+	assert!(login_config().unwrap().exists());
 	assert!(
 		pactl(&["list", "short", "sources"])
 			.unwrap()
-			.contains(&source)
+			.contains(source)
 	);
 	let host = cpal::default_host();
 	let input = host
-		.device_by_id(&cpal::DeviceId::new(cpal::HostId::PipeWire, &source))
+		.device_by_id(&cpal::DeviceId::new(cpal::HostId::PipeWire, source))
 		.unwrap();
 	let received = Arc::new(AtomicBool::new(false));
 	let signal = received.clone();
@@ -175,13 +289,14 @@ fn creates_and_removes_virtual_recording_device() {
 		);
 		std::thread::sleep(std::time::Duration::from_millis(10));
 	}
-	drop((playback, capture));
-	drop(route);
-	assert!(
-		!pactl(&["list", "short", "sources"])
-			.unwrap()
-			.contains(&source)
-	);
+	drop((playback, capture, route, again));
+	let sources = || pactl(&["list", "short", "sources"]).unwrap();
+	assert!(sources().contains(source), "the device outlives the app");
+	if !existed {
+		VrchatOutput::remove().unwrap();
+		assert!(!sources().contains(source));
+		assert!(!login_config().unwrap().exists());
+	}
 	assert_eq!(pactl(&["get-default-source"]).unwrap(), default_source);
 	assert_eq!(pactl(&["get-default-sink"]).unwrap(), default_sink);
 }
@@ -222,7 +337,7 @@ fn monitors_voice_while_sending_to_vrchat() {
 	assert_eq!(monitor_config.channels(), 2);
 	let mut captures = Vec::new();
 	let mut received = Vec::new();
-	for source in [format!("poibox_vrchat_{}_mic", std::process::id()), sink] {
+	for source in [SOURCE.to_owned(), sink] {
 		let device = host
 			.device_by_id(&cpal::DeviceId::new(cpal::HostId::PipeWire, source))
 			.unwrap();

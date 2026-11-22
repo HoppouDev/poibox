@@ -229,10 +229,13 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    For voice, select **Enable speech synthesis**, then choose
    **VRChat recording device** as the destination.
    On Linux, start listening and select **poibox Recording Device** as the
-   VRChat audio input. poibox creates and connects the virtual recording device;
-   it remains available between listening runs until you disable direct output
-   or close poibox. This needs `pipewire-pulse` and `pactl` (`libpulse` on Arch,
-   `pulseaudio-utils` on Debian/Ubuntu).
+   VRChat audio input. poibox creates and connects the virtual recording device
+   once. It stays available after poibox closes, and a PipeWire setting
+   (`poibox.conf` in `~/.config/pipewire/pipewire-pulse.conf.d`) recreates it
+   at login, so VRChat sees it even when started before poibox. Selecting
+   **Playback device** as the destination removes both. This needs
+   `pipewire-pulse` and `pactl` (`libpulse` on Arch, `pulseaudio-utils` on
+   Debian/Ubuntu).
    On Windows, install [VB-CABLE](https://vb-audio.com/Cable/) and select
    **CABLE Output** as the VRChat recording device. poibox routes synthesized
    speech through CABLE Input.

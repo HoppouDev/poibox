@@ -661,7 +661,15 @@ impl App {
 					});
 				ui.add_space(6.0);
 				ui.label("Destination");
-				ui.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device");
+				if ui
+					.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device")
+					.changed()
+				{
+					self.vrchat_output.lock().unwrap().take();
+					if let Err(e) = poibox_tts::VrchatOutput::remove() {
+						self.error = format!("Could not remove the poibox recording device: {e:#}");
+					}
+				}
 				ui.radio_value(
 					&mut self.config.voice_to_vrchat,
 					true,
@@ -670,7 +678,7 @@ impl App {
 				if self.config.voice_to_vrchat {
 					ui.label(
 						RichText::new(if cfg!(target_os = "linux") {
-							"Start listening, then select poibox Recording Device as the VRChat audio input."
+							"Start listening once, then select poibox Recording Device as the VRChat audio input. It stays available after poibox closes and after you log in again."
 						} else {
 							"Requires VB-CABLE. Select CABLE Output as the VRChat recording device."
 						})

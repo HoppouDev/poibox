@@ -42,17 +42,22 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   `libloading`. It is loaded once per process; `Playback::start` fails if it is
   missing. Initialization returns an error instead of exiting if data is absent.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
-- `VrchatOutput::new()` creates a dedicated Linux null sink and remapped
-  `poibox Recording Device` with `pactl`.
-  Its `output_name()` selects the CPAL sink.
-  Module IDs are owned and unloaded in reverse order on drop, including on
-  partial setup failure. The app keeps the guard between listening runs.
+- `VrchatOutput::new()` reuses or creates a Linux null sink `poibox_vrchat`
+  and remapped `poibox_vrchat_mic` (`poibox Recording Device`) with `pactl`.
+  Its `output_name()` selects the CPAL sink. Wine lists audio devices only when
+  a game starts, so the device is persistent: names are fixed, nothing is
+  unloaded on drop, and a `pipewire-pulse.conf.d/poibox.conf` fragment with the
+  same `MODULES` arguments recreates it at login. `remove()` (choosing the
+  Playback device destination) unloads it and deletes the fragment. Older
+  per-process `poibox_vrchat_<pid>` modules are unloaded when their process is
+  gone; `remove()` never touches them.
   System defaults and other applications' routing are not changed. Windows
   selects the installed `CABLE Input (VB-Audio Virtual Cable)` and reports a
   setup error if absent; no driver is installed by poibox.
   `creates_and_removes_virtual_recording_device` is an ignored PipeWire test.
-  It routes a quiet tone into its private recording device, verifies receipt,
-  checks unchanged defaults, and removes the modules.
+  It routes a quiet tone into the recording device, verifies reuse adds no
+  duplicate and defaults stay unchanged, and removes it only if it was not
+  already set up.
 - Device lists put the system default first. `plays_silence_through_pipewire_default`
   is an ignored live-audio test that needs no models.
 - The IPA-to-Kokoro mapping in `to_kokoro` is adapted from kokoroxide

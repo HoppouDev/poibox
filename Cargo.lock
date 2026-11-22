@@ -4309,6 +4309,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpal",
+ "dirs",
  "libloading 0.8.9",
  "poibox_setup",
  "sherpa-onnx",
