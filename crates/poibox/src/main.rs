@@ -414,9 +414,8 @@ impl App {
 					},
 					move |next| {
 						// Typing while speech is heard or transcribed, if text will follow.
-						typing_chatbox.set_typing(
-							typing_enabled.load(Ordering::Relaxed) && next != Activity::Waiting,
-						);
+						typing_chatbox
+							.set_typing(typing_enabled.load(Ordering::Relaxed) && next.is_speech());
 						let mut current = activity.lock().unwrap();
 						if *current != next {
 							*current = next;

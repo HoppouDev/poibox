@@ -79,16 +79,24 @@ async fn run(rx: watch::Receiver<String>, typing: watch::Receiver<bool>) {
 
 /// Ends when the `Chatbox` is dropped.
 async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
+	// Like text, an indicator that reached no client yet is retried briefly.
+	let mut retries = 0;
 	while rx.changed().await.is_ok() {
 		let message = OscMessage {
 			addr: "/chatbox/typing".into(),
 			args: vec![OscType::Bool(*rx.borrow_and_update())],
 		};
-		if let Err(e) = osc
+		match osc
 			.send(OscPacket::Message(message), "VRChat-Client-*")
 			.await
 		{
-			tracing::warn!("typing indicator send failed: {e}");
+			Ok(0) if retries < 5 => {
+				retries += 1;
+				rx.mark_changed();
+				tokio::time::sleep(Duration::from_millis(500)).await;
+			}
+			Ok(_) => retries = 0,
+			Err(e) => tracing::warn!("typing indicator send failed: {e}"),
 		}
 	}
 }

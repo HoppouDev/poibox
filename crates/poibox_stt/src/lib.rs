@@ -87,6 +87,25 @@ pub enum Activity {
 	Processing(&'static str),
 }
 
+const FINAL: &str = "Generating final transcription";
+const INTERIM: &str = "Generating interim transcription";
+
+impl Activity {
+	/// Speech is being heard or transcribed, as opposed to idle or starting up.
+	pub fn is_speech(self) -> bool {
+		matches!(self, Self::Listening | Self::Processing(FINAL | INTERIM))
+	}
+}
+
+#[test]
+fn only_hearing_and_transcribing_count_as_speech() {
+	assert!(Activity::Listening.is_speech());
+	assert!(Activity::Processing(FINAL).is_speech());
+	assert!(Activity::Processing(INTERIM).is_speech());
+	assert!(!Activity::Waiting.is_speech());
+	assert!(!Activity::Processing("Loading speech recognition model").is_speech());
+}
+
 /// Names of the available input devices.
 pub fn input_devices() -> Vec<String> {
 	let host = cpal::default_host();
@@ -266,11 +285,7 @@ fn transcribe(
 		if samples.is_empty() {
 			return;
 		}
-		on_activity(Activity::Processing(if is_final {
-			"Generating final transcription"
-		} else {
-			"Generating interim transcription"
-		}));
+		on_activity(Activity::Processing(if is_final { FINAL } else { INTERIM }));
 		let text = decode(recognizer, samples);
 		if !text.is_empty() {
 			on_text(text, is_final);
