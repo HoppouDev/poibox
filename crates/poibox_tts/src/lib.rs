@@ -229,6 +229,11 @@ impl Playback {
 		})
 	}
 
+	/// A handle that queues speech on this playback from anywhere, until it is dropped.
+	pub fn speaker(&self) -> Speaker {
+		Speaker(self.tx.clone())
+	}
+
 	/// Queues `text` to be spoken after anything already queued.
 	pub fn say(&self, text: &str) {
 		let utterance = Utterance::new(text);
@@ -354,6 +359,16 @@ fn decodes_stereo_wav_to_mono_at_its_rate() {
 	assert_eq!(mono.len(), 3);
 	for (actual, expected) in mono.iter().zip([0.25, -0.5, 0.5]) {
 		assert!((actual - expected).abs() < 0.001, "{mono:?}");
+	}
+}
+
+/// Queues speech on a [`Playback`]; does nothing once it has been dropped.
+#[derive(Clone)]
+pub struct Speaker(mpsc::Sender<Utterance>);
+
+impl Speaker {
+	pub fn say(&self, text: &str) {
+		let _ = self.0.send(Utterance::new(text));
 	}
 }
 

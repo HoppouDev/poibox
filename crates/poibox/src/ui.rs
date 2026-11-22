@@ -223,6 +223,51 @@ impl App {
 			self.transcript(ui);
 			self.session_card(ui);
 		}
+		ui.add_space(18.0);
+		self.read_aloud_card(ui);
+	}
+
+	fn read_aloud_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Volume2, "Read aloud", |ui| {
+			ui.add(
+				egui::TextEdit::multiline(&mut self.read_aloud)
+					.hint_text("Paste text to speak with your voice…")
+					.desired_rows(4)
+					.desired_width(f32::INFINITY),
+			);
+			let speaker = self
+				.speaker
+				.lock()
+				.unwrap()
+				.clone()
+				.filter(|_| self.listener.is_some());
+			ui.horizontal(|ui| {
+				if ui
+					.add_enabled(
+						speaker.is_some() && !self.read_aloud.trim().is_empty(),
+						egui::Button::new("Read aloud"),
+					)
+					.clicked() && let Some(speaker) = &speaker
+				{
+					speaker.say(&self.read_aloud);
+				}
+				if ui
+					.add_enabled(!self.read_aloud.is_empty(), egui::Button::new("Clear"))
+					.clicked()
+				{
+					self.read_aloud.clear();
+				}
+			});
+			if speaker.is_none() {
+				ui.label(
+					RichText::new(
+						"Enable speech synthesis and start listening to read text aloud.",
+					)
+					.small()
+					.weak(),
+				);
+			}
+		});
 	}
 
 	fn transcript(&self, ui: &mut egui::Ui) {

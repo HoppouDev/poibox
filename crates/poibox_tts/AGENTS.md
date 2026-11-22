@@ -2,6 +2,8 @@
 
 Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
+- `Playback::speaker()` returns a cloneable `Speaker` (the queue sender) for
+  Live's Read aloud box; it does nothing after the `Playback` is dropped.
 - `say_then(text, on_sentence)` reports each sentence's original text with the
   delay until it starts playing (audio already queued on the primary output)
   and its playback length.

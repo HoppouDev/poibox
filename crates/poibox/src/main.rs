@@ -44,6 +44,10 @@ struct App {
 	compute_scan: Option<mpsc::Receiver<anyhow::Result<Vec<inference::DeviceInfo>>>>,
 	/// An open native folder dialog for poi samples.
 	poi_picker: Option<mpsc::Receiver<Option<std::path::PathBuf>>>,
+	/// Speech output of the current listening session, for reading pasted text aloud.
+	speaker: Arc<Mutex<Option<poibox_tts::Speaker>>>,
+	/// Text pasted into the Read aloud box.
+	read_aloud: String,
 	compute_error: String,
 	priority_error: String,
 	applied_priority: (i32, scheduling::GpuPriority),
@@ -105,6 +109,8 @@ impl Default for App {
 			compute_devices: vec![inference::DeviceInfo::cpu()],
 			compute_scan: None,
 			poi_picker: None,
+			speaker: Arc::default(),
+			read_aloud: String::new(),
 			compute_error: String::new(),
 			priority_error,
 			applied_priority,
@@ -284,6 +290,7 @@ impl App {
 		let (chatbox_join, spoken) = (self.chatbox_join.clone(), self.spoken.clone());
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
+		let speaker = self.speaker.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -347,6 +354,7 @@ impl App {
 						)
 					})
 					.transpose()?;
+				*speaker.lock().unwrap() = playback.as_ref().map(poibox_tts::Playback::speaker);
 				let activity_ctx = ctx.clone();
 				poibox_stt::start(
 					&device,
