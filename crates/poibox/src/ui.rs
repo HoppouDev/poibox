@@ -609,6 +609,13 @@ impl App {
 					.small()
 					.weak(),
 			);
+			ui.checkbox(
+				&mut self.config.chatbox_per_sentence,
+				"Show each sentence as it is spoken",
+			)
+			.on_hover_text(
+				"With speech synthesis on, the chatbox shows each sentence when its synthesized voice starts, and interim text is not sent. Sentences shorter than VRChat's 1.5 s message interval may be replaced by the next one.",
+			);
 			ui.add_space(6.0);
 			ui.label("Chatbox font");
 			egui::ComboBox::from_id_salt("chatbox font")

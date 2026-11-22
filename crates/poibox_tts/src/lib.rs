@@ -52,8 +52,13 @@ struct Utterance {
 	text: String,
 	/// Plays this audio file instead of speaking `text`.
 	sound: Option<std::path::PathBuf>,
+	/// Told each sentence as it is queued, or the whole text if no audio comes.
+	on_sentence: Option<OnSentence>,
 	queued: Instant,
 }
+
+/// Receives each sentence's text and how long until it starts playing.
+pub type OnSentence = Box<dyn FnMut(&str, std::time::Duration) + Send>;
 
 impl Utterance {
 	fn new(text: &str) -> Self {
@@ -62,6 +67,7 @@ impl Utterance {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			text: text.to_owned(),
 			sound: None,
+			on_sentence: None,
 			queued: Instant::now(),
 		}
 	}
@@ -131,11 +137,13 @@ impl Playback {
 					id,
 					text,
 					sound,
+					mut on_sentence,
 					queued,
 				} = utterance;
 				if let Some(path) = sound {
 					match decode(&path) {
 						Ok((samples, rate)) => {
+							let delay = buffered(&outputs);
 							for (_, queue, output_rate) in outputs.iter() {
 								let Some(resampler) =
 									LinearResampler::create(rate as i32, *output_rate as i32)
@@ -148,6 +156,9 @@ impl Playback {
 									.extend(resampler.resample(&samples, true));
 							}
 							tracing::info!(utterance = id, path = %path.display(), "sound queued for playback");
+							if let Some(notify) = on_sentence.as_mut() {
+								notify(&text, delay);
+							}
 						}
 						Err(error) => {
 							tracing::warn!(path = %path.display(), "could not play sound: {error:#}")
@@ -164,8 +175,13 @@ impl Playback {
 				on_stage(Some("Synthesizing speech"));
 				let outputs = outputs.clone();
 				let mut first = true;
+				// Shared with the chunk callback, which must be 'static.
+				let notify = std::rc::Rc::new(std::cell::RefCell::new(on_sentence.take()));
+				let spoke = std::rc::Rc::new(std::cell::Cell::new(false));
+				let (sentence_notify, sentence_spoke) = (notify.clone(), spoke.clone());
 				// Each sentence plays as soon as it is generated, while later ones are synthesized.
-				voice.generate(&text, move |chunk| {
+				voice.generate(&text, move |chunk, sentence| {
+					let delay = buffered(&outputs);
 					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
 						let resampling = Instant::now();
 						let samples = resampler.resample(chunk, true);
@@ -184,8 +200,17 @@ impl Playback {
 							"speech ready for playback"
 						);
 					}
+					sentence_spoke.set(true);
+					if let Some(notify) = sentence_notify.borrow_mut().as_mut() {
+						notify(sentence, delay);
+					}
 					first = false;
 				});
+				if !spoke.get()
+					&& let Some(notify) = notify.borrow_mut().as_mut()
+				{
+					notify(&text, std::time::Duration::ZERO);
+				}
 				on_stage(None);
 			}
 		});
@@ -206,13 +231,37 @@ impl Playback {
 		let _ = self.tx.send(utterance);
 	}
 
-	/// Queues an audio file (WAV, MP3, Ogg Vorbis or FLAC) after anything already queued.
-	pub fn play_sound(&self, path: &Path) {
+	/// Like [`Self::say`], reporting each sentence to `on_sentence` as it is queued.
+	pub fn say_then(&self, text: &str, on_sentence: Option<OnSentence>) {
 		let _ = self.tx.send(Utterance {
-			sound: Some(path.to_owned()),
-			..Utterance::new("")
+			on_sentence,
+			..Utterance::new(text)
 		});
 	}
+
+	/// Queues an audio file (WAV, MP3, Ogg Vorbis or FLAC) after anything already
+	/// queued; `on_sentence` receives `text` when the file is queued.
+	pub fn play_sound(&self, path: &Path, text: &str, on_sentence: Option<OnSentence>) {
+		let _ = self.tx.send(Utterance {
+			sound: Some(path.to_owned()),
+			on_sentence,
+			..Utterance::new(text)
+		});
+	}
+}
+
+/// A playback device's resampler from Kokoro's rate, sample queue and rate.
+type Output = (LinearResampler, Arc<Mutex<VecDeque<f32>>>, u32);
+
+/// Audio already waiting on the primary output: how long until new audio starts.
+fn buffered(outputs: &[Output]) -> std::time::Duration {
+	outputs
+		.first()
+		.map_or(std::time::Duration::ZERO, |(_, queue, rate)| {
+			std::time::Duration::from_secs_f64(
+				queue.lock().unwrap().len() as f64 / f64::from(*rate),
+			)
+		})
 }
 
 /// Decodes an audio file to mono samples at its own rate.
@@ -388,14 +437,14 @@ impl Voice {
 		})
 	}
 
-	/// Synthesizes `text`, passing each sentence's samples to `on_chunk` as soon as it is ready.
+	/// Synthesizes `text`, passing each sentence's samples and text to `on_chunk` as soon as it is ready.
 	fn generate(
 		&self,
 		text: &str,
-		mut on_chunk: impl FnMut(&[f32]) + 'static,
+		mut on_chunk: impl FnMut(&[f32], &str) + 'static,
 	) -> Option<sherpa_onnx::GeneratedAudio> {
 		let pronunciation = Instant::now();
-		let sentences = self.phonemize(text);
+		let (texts, sentences): (Vec<_>, Vec<_>) = self.phonemize(text).into_iter().unzip();
 		let phonemize_ms = pronunciation.elapsed().as_secs_f64() * 1000.;
 		if sentences.is_empty() {
 			return None;
@@ -407,8 +456,10 @@ impl Voice {
 			..GenerationConfig::default()
 		};
 		let inference = Instant::now();
+		// Kokoro generates one batch per sentence, in order.
+		let mut texts = texts.into_iter();
 		let callback = move |chunk: &[f32], _progress: f32| {
-			on_chunk(chunk);
+			on_chunk(chunk, &texts.next().unwrap_or_default());
 			true
 		};
 		let audio = self.tts.generate_with_config("", &config, Some(callback));
@@ -425,12 +476,14 @@ impl Voice {
 		audio
 	}
 
-	/// Kokoro phonemes per sentence, as codepoints: lexicon words first, eSpeak NG for the rest.
-	fn phonemize(&self, text: &str) -> Vec<Vec<i32>> {
+	/// Each sentence's text and Kokoro phonemes as codepoints: lexicon words first, eSpeak NG for the rest.
+	fn phonemize(&self, text: &str) -> Vec<(String, Vec<i32>)> {
 		let is_punct = |c: char| !c.is_alphanumeric() && self.tokens.contains(&c);
 		let mut sentences = Vec::new();
 		let mut sentence = String::new();
+		let mut words = Vec::new();
 		for item in text.split_whitespace() {
+			words.push(item);
 			let core = item.trim_start_matches(is_punct);
 			let lead = &item[..item.len() - core.len()];
 			let core = core.trim_end_matches(is_punct);
@@ -454,12 +507,19 @@ impl Voice {
 			}
 			sentence.push_str(trail);
 			if trail.contains(['.', '!', '?']) {
-				sentences.push(sentence.chars().map(|c| c as i32).collect());
+				sentences.push((
+					words.join(" "),
+					sentence.chars().map(|c| c as i32).collect(),
+				));
 				sentence.clear();
+				words.clear();
 			}
 		}
 		if !sentence.trim().is_empty() {
-			sentences.push(sentence.chars().map(|c| c as i32).collect());
+			sentences.push((
+				words.join(" "),
+				sentence.chars().map(|c| c as i32).collect(),
+			));
 		}
 		sentences
 	}
@@ -527,8 +587,8 @@ fn speaks_every_word() {
 		VRChat is gonna be cool, lol. Dr. Smith said it's 50% off.";
 	let phonemes: String = voice
 		.phonemize(text)
-		.concat()
 		.into_iter()
+		.flat_map(|(_, phonemes)| phonemes)
 		.filter_map(|c| char::from_u32(c as u32))
 		.collect();
 	println!("{phonemes}");
@@ -543,8 +603,8 @@ fn speaks_every_word() {
 	] {
 		let phonemes: String = voice
 			.phonemize(text)
-			.concat()
 			.into_iter()
+			.flat_map(|(_, phonemes)| phonemes)
 			.filter_map(|c| char::from_u32(c as u32))
 			.collect();
 		println!("{text} -> {phonemes}");
@@ -552,16 +612,30 @@ fn speaks_every_word() {
 			phonemes.chars().filter(|c| c.is_alphabetic()).count() > 4,
 			"{text}"
 		);
-		assert!(voice.generate(text, |_| {}).is_some(), "{text}");
+		assert!(voice.generate(text, |_, _| {}).is_some(), "{text}");
 	}
 	// Sentences stream separately and together form the complete waveform.
 	let chunks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
 	let collected = chunks.clone();
 	let audio = voice
-		.generate(text, move |chunk| collected.borrow_mut().push(chunk.len()))
+		.generate(text, move |chunk, sentence| {
+			collected
+				.borrow_mut()
+				.push((chunk.len(), sentence.to_owned()))
+		})
 		.unwrap();
-	assert!(chunks.borrow().len() > 1, "{:?}", chunks.borrow());
-	assert_eq!(chunks.borrow().iter().sum::<usize>(), audio.samples().len());
+	let chunks = chunks.borrow();
+	assert!(chunks.len() > 1, "{chunks:?}");
+	assert_eq!(
+		chunks.iter().map(|(n, _)| n).sum::<usize>(),
+		audio.samples().len()
+	);
+	// Each chunk carries its own sentence, in order, covering every word.
+	let sentences: Vec<_> = chunks.iter().map(|(_, s)| s.as_str()).collect();
+	assert_eq!(
+		sentences.join(" "),
+		text.split_whitespace().collect::<Vec<_>>().join(" ")
+	);
 	assert!(audio.samples().len() > audio.sample_rate() as usize * 3);
 	let wav = std::env::temp_dir().join("kokoro.wav");
 	assert!(audio.save(&wav.to_string_lossy()));
@@ -591,8 +665,8 @@ fn gpu_speech_matches_cpu_levels() {
 		"Hello from Hoppou.",
 		"The quick brown fox jumps over the lazy dog.",
 	] {
-		let reference = cpu.generate(text, |_| {}).unwrap();
-		let actual = gpu.generate(text, |_| {}).unwrap();
+		let reference = cpu.generate(text, |_, _| {}).unwrap();
+		let actual = gpu.generate(text, |_, _| {}).unwrap();
 		let rms = |samples: &[f32]| {
 			(samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64)
 				.sqrt()
@@ -648,7 +722,7 @@ fn synthesizes_selected_english_voices() {
 		let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider, preset).unwrap();
 		assert!(VOICES.iter().all(|v| v.id < voice.tts.num_speakers()));
 		let audio = voice
-			.generate("Please leave the water in the car.", |_| {})
+			.generate("Please leave the water in the car.", |_, _| {})
 			.unwrap();
 		assert!(
 			audio.samples().len() > audio.sample_rate() as usize / 4,
@@ -679,7 +753,7 @@ fn times_short_synthesis() {
 	.unwrap();
 	for repeat in 1..=3 {
 		let started = Instant::now();
-		let audio = voice.generate("Hello.", |_| {}).unwrap();
+		let audio = voice.generate("Hello.", |_, _| {}).unwrap();
 		println!(
 			"Hello repeat {repeat}: {:.1} ms, {} samples",
 			started.elapsed().as_secs_f64() * 1000.,

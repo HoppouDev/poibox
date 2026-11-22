@@ -259,6 +259,10 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    continuous speech can be split after 15 seconds.
    While chatbox output is on, VRChat shows its typing indicator above you
    while poibox hears and transcribes speech.
+   With speech synthesis on, **Show each sentence as it is spoken** shows each
+   sentence in the chatbox when its voice starts playing, instead of the whole
+   text at once; interim text is not sent. VRChat accepts one message every
+   1.5 seconds, so a shorter sentence may be replaced by the next one.
    **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
    Look-alike replaces 35 upper/lowercase letters with matching Unicode
    alternatives, preserving capitalization and leaving other letters unchanged.

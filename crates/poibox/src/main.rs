@@ -65,6 +65,7 @@ struct App {
 	hand_to_talk: Arc<AtomicBool>,
 	send_chatbox: Arc<AtomicBool>,
 	wait_for_sentence: Arc<AtomicBool>,
+	chatbox_per_sentence: Arc<AtomicBool>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
 	input_level_db: f32,
@@ -107,6 +108,7 @@ impl Default for App {
 			hand_to_talk: Arc::new(AtomicBool::new(config.hand_to_talk)),
 			send_chatbox: Arc::new(AtomicBool::new(config.chatbox)),
 			wait_for_sentence: Arc::new(AtomicBool::new(config.wait_for_sentence)),
+			chatbox_per_sentence: Arc::new(AtomicBool::new(config.chatbox_per_sentence)),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
 			input_level_db: f32::NEG_INFINITY,
@@ -271,6 +273,7 @@ impl App {
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let (typing_chatbox, typing_enabled) = (chatbox.clone(), send_chatbox.clone());
 		let wait_for_sentence = self.wait_for_sentence.clone();
+		let chatbox_per_sentence = self.chatbox_per_sentence.clone();
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
@@ -347,18 +350,36 @@ impl App {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;
 						}
-						if send_chatbox.load(Ordering::Relaxed) {
-							let font = *font.lock().unwrap();
-							chatbox.set(&font.apply(&text));
+						// Sentences follow the voice; interim text would run ahead of it, so it is skipped.
+						let per_sentence =
+							playback.is_some() && chatbox_per_sentence.load(Ordering::Relaxed);
+						if send_chatbox.load(Ordering::Relaxed) && !per_sentence {
+							chatbox.set(&font.lock().unwrap().apply(&text));
 						}
 						if let Some(playback) = playback.as_ref().filter(|_| is_final) {
+							let on_sentence = per_sentence.then(|| {
+								let (chatbox, send_chatbox, font) =
+									(chatbox.clone(), send_chatbox.clone(), font.clone());
+								Box::new(move |sentence: &str, delay| {
+									let message = font.lock().unwrap().apply(sentence);
+									let (chatbox, send_chatbox) =
+										(chatbox.clone(), send_chatbox.clone());
+									// shortcut: one sleeping thread per sentence; fine at speech rates.
+									std::thread::spawn(move || {
+										std::thread::sleep(delay);
+										if send_chatbox.load(Ordering::Relaxed) {
+											chatbox.set(&message);
+										}
+									});
+								}) as poibox_tts::OnSentence
+							});
 							let folder = poi_folder.lock().unwrap().clone();
 							match (!folder.is_empty() && poi::is_poi(&text))
 								.then(|| poi::pick(folder.as_ref()))
 								.flatten()
 							{
-								Some(sound) => playback.play_sound(&sound),
-								None => playback.say(&text),
+								Some(sound) => playback.play_sound(&sound, &text, on_sentence),
+								None => playback.say_then(&text, on_sentence),
 							}
 						}
 						*heard.lock().unwrap() = text;
@@ -418,6 +439,8 @@ impl App {
 		}
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
+		self.chatbox_per_sentence
+			.store(self.config.chatbox_per_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
 		self.poi_folder
 			.lock()

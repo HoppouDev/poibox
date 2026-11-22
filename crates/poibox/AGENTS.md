@@ -33,6 +33,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   random supported file from `poi_sound_folder` through `Playback::play_sound`
   instead of speaking. The folder is mirrored live; the rfd folder dialog runs
   on its own thread and `poll()` collects the result. Chatbox text is unchanged.
+- `chatbox_per_sentence` (off by default, live): while speaking, skip interim
+  chatbox text and set each sentence after its playback delay on a short
+  sleeping thread. Rate-limited `Chatbox` may replace short sentences.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.

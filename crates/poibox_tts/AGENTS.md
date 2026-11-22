@@ -2,10 +2,15 @@
 
 Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 
-- `play_sound(path)` queues an audio file on the same worker as speech, so it
-  plays in order on every output. `decode()` uses symphonia (WAV/PCM, MP3, Ogg
-  Vorbis, FLAC only), mixes to mono and resamples per output. A failed file is
-  logged and skipped.
+- `say_then(text, on_sentence)` reports each sentence's original text with the
+  delay until it starts playing (audio already queued on the primary output).
+  `phonemize` returns sentence text beside phonemes; Kokoro's callbacks arrive
+  one per sentence, in order. With no audio, the whole text is reported at once.
+  Keep `first = false;` last in the chunk callback: benchmark anchors use it.
+- `play_sound(path, text, on_sentence)` queues an audio file on the same worker
+  as speech, so it plays in order on every output. `decode()` uses symphonia
+  (WAV/PCM, MP3, Ogg Vorbis, FLAC only), mixes to mono and resamples per output.
+  A failed file is logged and skipped.
 - `Playback::start(model_dir, espeak_dir, device, monitor, provider, voice, on_stage)`
   loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
   and opens the output streams;
