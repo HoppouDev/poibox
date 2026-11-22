@@ -614,7 +614,7 @@ impl App {
 				"Show each sentence as it is spoken",
 			)
 			.on_hover_text(
-				"With speech synthesis on, the chatbox shows each sentence when its synthesized voice starts, and interim text is not sent. Sentences shorter than VRChat's 1.5 s message interval may be replaced by the next one.",
+				"With speech synthesis on, each sentence is added to the chatbox when its synthesized voice starts, and interim text is not sent. Long text keeps its newest part.",
 			);
 			ui.add_space(6.0);
 			ui.label("Chatbox font");

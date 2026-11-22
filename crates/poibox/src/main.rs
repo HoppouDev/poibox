@@ -360,8 +360,14 @@ impl App {
 							let on_sentence = per_sentence.then(|| {
 								let (chatbox, send_chatbox, font) =
 									(chatbox.clone(), send_chatbox.clone(), font.clone());
+								// Sentences of this utterance accumulate; the chatbox keeps the newest tail.
+								let mut spoken = String::new();
 								Box::new(move |sentence: &str, delay| {
-									let message = font.lock().unwrap().apply(sentence);
+									if !spoken.is_empty() {
+										spoken.push(' ');
+									}
+									spoken.push_str(sentence);
+									let message = font.lock().unwrap().apply(&spoken);
 									let (chatbox, send_chatbox) =
 										(chatbox.clone(), send_chatbox.clone());
 									// shortcut: one sleeping thread per sentence; fine at speech rates.
