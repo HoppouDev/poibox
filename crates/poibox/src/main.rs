@@ -210,7 +210,10 @@ impl App {
 				result => {
 					self.starting = None;
 					match result {
-						Ok(Ok(l)) => self.listener = Some(l),
+						Ok(Ok(l)) => {
+							l.set_input_gain(self.config.input_gain_db);
+							self.listener = Some(l);
+						}
 						Ok(Err(e)) => self.error = e,
 						Err(_) => self.error = "Unable to initialize speech recognition.".into(),
 					}
@@ -250,6 +253,7 @@ impl App {
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
+		let input_gain_db = self.config.input_gain_db;
 		let (speak, output) = (self.config.speak, self.output().to_owned());
 		let tts_voice = self.config.tts_voice.clone();
 		let direct_voice = self.config.voice_to_vrchat && speak;
@@ -314,6 +318,7 @@ impl App {
 					&device,
 					&model_dir,
 					provider,
+					input_gain_db,
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 					move |text, is_final| {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
@@ -377,6 +382,9 @@ impl App {
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
 		*self.font.lock().unwrap() = self.config.font;
+		if let Some(listener) = &self.listener {
+			listener.set_input_gain(self.config.input_gain_db);
+		}
 		self.hand.set_distance(self.config.hand_distance_cm / 100.0);
 		self.hand.set_left(self.config.left_hand);
 	}

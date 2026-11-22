@@ -51,7 +51,7 @@ def report(output: Path, clips: list[Clip]) -> None:
         + (f"WER {errors / count:.2%}" if count else "no reference words")
         + f"; skipped {skipped}; noise-only false positives {false_positives}.",
         "",
-        "Actual capture/downmix → streaming resampler → Silero VAD → partial/final Parakeet decoding and cleanup. No input-gain processing. VAD resets per clip; one second of silence precedes each recording and three seconds follow it. No forced EOF flush. No audio devices, synthesis, GUI or OSC. Timings are accelerated processing times, not live latency; nested stages overlap. CPU nice 0; GPU Normal (16 dispatches).",
+        "Actual capture/downmix with neutral manual gain → streaming resampler → Silero VAD → partial/final Parakeet decoding and cleanup. VAD resets per clip; one second of silence precedes each recording and three seconds follow it. No forced EOF flush. No audio devices, synthesis, GUI or OSC. Timings are accelerated processing times, not live latency; nested stages overlap. CPU nice 0; GPU Normal (16 dispatches).",
         "",
         "| Stage | Calls | Mean ms/call | Mean ms/trial |",
         "|---|---:|---:|---:|",

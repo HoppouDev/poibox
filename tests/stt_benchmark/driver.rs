@@ -241,6 +241,7 @@ fn main() -> anyhow::Result<()> {
 		&input.source,
 		&job.speech,
 		&job.provider,
+		0.0,
 		|| true,
 		on_text,
 		|_| {},

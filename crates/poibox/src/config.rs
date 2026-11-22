@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
 	/// Recording device name; empty or missing picks the first available one.
 	pub device: String,
+	/// Manual recording gain in dB, reflected in the input meter.
+	#[serde(deserialize_with = "deserialize_input_gain")]
+	pub input_gain_db: f32,
 	/// Send recognised text to the VRChat chatbox.
 	pub chatbox: bool,
 	/// Wait for a finished utterance before updating the chatbox and preview.
@@ -51,6 +54,7 @@ impl Default for Config {
 	fn default() -> Self {
 		Self {
 			device: String::new(),
+			input_gain_db: 0.0,
 			chatbox: true,
 			wait_for_sentence: true,
 			compute_device: Device::Cpu,
@@ -106,13 +110,40 @@ fn path() -> Option<PathBuf> {
 	Some(dirs::config_dir()?.join("poibox").join("config.toml"))
 }
 
+fn deserialize_input_gain<'de, D: serde::Deserializer<'de>>(
+	deserializer: D,
+) -> Result<f32, D::Error> {
+	let db = f32::deserialize(deserializer)?;
+	Ok(if db.is_finite() {
+		db.clamp(poibox_stt::MIN_INPUT_GAIN_DB, poibox_stt::MAX_INPUT_GAIN_DB)
+	} else {
+		0.0
+	})
+}
+
 #[test]
-fn obsolete_gain_settings_are_ignored_without_resetting_saved_options() {
+fn saved_gain_is_finite_and_bounded_without_resetting_other_settings() {
+	for (value, expected) in [
+		("nan", 0.0),
+		("inf", 0.0),
+		("-100.0", -20.0),
+		("100.0", 30.0),
+	] {
+		let config: Config =
+			toml::from_str(&format!("device = 'Saved device'\ninput_gain_db = {value}")).unwrap();
+		assert_eq!(config.device, "Saved device");
+		assert_eq!(config.input_gain_db, expected);
+	}
+}
+
+#[test]
+fn legacy_manual_gain_is_preserved_and_automatic_gain_is_ignored() {
 	let config: Config = toml::from_str("device = 'Saved recording device'\nchatbox = false\ninput_gain_db = 12.0\nauto_input_gain = true\n").unwrap();
 	assert_eq!(config.device, "Saved recording device");
 	assert!(!config.chatbox);
+	assert_eq!(config.input_gain_db, 12.0);
 	let saved = toml::to_string(&config).unwrap();
-	assert!(!saved.contains("input_gain"));
+	assert!(!saved.contains("auto_input_gain"));
 }
 
 #[test]
@@ -120,6 +151,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	// Every field differs from its default, so a field that isn't saved fails.
 	let config = Config {
 		device: "Recording device".into(),
+		input_gain_db: 12.0,
 		chatbox: false,
 		wait_for_sentence: false,
 		compute_device: Device::Gpu(1),
@@ -140,6 +172,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
+	assert_eq!(partial.input_gain_db, 0.0);
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
 	assert!(partial.wait_for_sentence);

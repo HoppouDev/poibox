@@ -67,11 +67,11 @@ def report(directory: Path, clips: list[Clip]) -> Path:
     lines = [
         "# Whole-system speech benchmark",
         "",
-        "Input WAV → private 48 kHz PipeWire playback/capture → downmix/gate/queue → resampling → Silero VAD (including endpoint wait) → Parakeet partial/final decode and cleanup → final callback → Kokoro phonemization/inference → resampling and private playback queue.",
+        "Input WAV → private 48 kHz PipeWire playback/capture → downmix/gain/gate/queue → resampling → Silero VAD (including endpoint wait) → Parakeet partial/final decode and cleanup → final callback → Kokoro phonemization/inference → resampling and private playback queue.",
         "",
         "Round trip starts at the first dataset frame's CPAL-predicted playback timestamp and ends when the complete synthesized waveform is queued. It includes the recording's duration. It does **not** include listening to the generated speech through to its end. Models load before the clock; initialization is reported separately. Clock resolution/transport accuracy is limited by CPAL/PipeWire timestamps and buffer scheduling.",
         "",
-        "Highest current built-in scheduling: CPU nice 0; GPU Normal (16 pending dispatches). Historical CPU keeps original scheduling/provider behavior. No input-gain processing; the hand gate is held open. Synthesis is enabled for this test. No GUI, OSC network transmission, or physical headset is exercised. CPU uses the app's INT8 models; GPU uses its weight-only Q8 models, so backend differences include quantization.",
+        "Highest current built-in scheduling: CPU nice 0; GPU Normal (16 pending dispatches). Historical CPU keeps original scheduling/provider behavior. Manual input gain is 0 dB; the hand gate is held open. Synthesis is enabled for this test. No GUI, OSC network transmission, or physical headset is exercised. CPU uses the app's INT8 models; GPU uses its weight-only Q8 models, so backend differences include quantization.",
         "",
         "LibriSpeech is read English, not a representative conversational microphone corpus. `test-other` is naturally more challenging; quiet/noise variants are synthetic. Reported WER is case/punctuation normalized, retaining contractions. No corpus transcripts are given to the recognizer.",
         "",

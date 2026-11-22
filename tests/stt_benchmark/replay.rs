@@ -46,7 +46,7 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
 			bench_metrics::start(Instant::now());
 			let started = Instant::now();
 			let chunks = input.chunks(256).map(|input| {
-				let (mono, _) = super::capture(input, 1, || true, &meter);
+				let (mono, _) = super::capture(input, 1, || true, &meter, 1.0);
 				bench_metrics::measure("resample_input", || resampler.resample(&mono, false))
 			});
 			super::transcribe(&recognizer, &vad, chunks, |text, final_text| {

@@ -1,9 +1,12 @@
 # Parakeet Ultra comparison — 21 November 2026
 
-The final app uses Moondream Parakeet Ultra 0.6B with **no input-gain
+These measurements predate restoration of the manual input-gain slider and
+its meter adjustment. The new manual setting defaults to neutral (0 dB).
+
+The evaluated app used Moondream Parakeet Ultra 0.6B with **no input-gain
 processing**. Manual/automatic gain controls, saved settings and the shared
-settings callback are removed. The input-level meter remains; older configs
-ignore obsolete gain keys without resetting other settings.
+settings callback had been removed for these measurements. The input-level
+meter remained; obsolete gain keys were ignored without resetting other settings.
 
 CPU uses the upstream dynamic INT8 export. GPU uses locally prepared block-32
 weight-only INT8 matrix weights from the pinned FP32 export. Kokoro is unchanged.
@@ -62,7 +65,7 @@ Missing speech is counted as an error and has no successful round-trip time.
 Continuous live capture differs from the isolated, reset-per-clip offline replay.
 The reason for this shared quiet/noisy-clip failure was not isolated. It remains
 a limitation of the final pipeline; changing to Ultra did not eliminate it.
-Input levels can now only be adjusted through the system's recording settings.
+Input levels were controlled through system recording settings for this run.
 The [live report](../dataset/results/20261121-ultra-live-no-gain/report.md) includes
 every stage average, captured/generated WAVs and timing endpoints.
 Those synthesis timings precede removal of the TTS pitch adjustment; they do not

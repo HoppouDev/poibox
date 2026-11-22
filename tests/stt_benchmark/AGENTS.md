@@ -30,7 +30,7 @@ WAVs in real time, captures through CPAL, and cleans up only its own modules.
 No audio goes to system playback or VRChat and system defaults are checked.
 Synthesis is explicitly enabled; the hand gate is held open so no headset is
 required. VAD, partial decoding and model selection use engine defaults;
-there is no input-gain processing.
+manual input gain is neutral (0 dB). Its cost is included in capture/downmix.
 The GUI and OSC path are excluded; chatbox truncation is not ASR accuracy.
 
 Round trip starts on the first dataset frame's CPAL-predicted playback timestamp,

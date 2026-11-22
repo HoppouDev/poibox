@@ -103,8 +103,8 @@ def instrument_stt(source: str, old: bool) -> str:
         source = scoped(source, "fn capture<T>(", "capture_downmix_gate")
         source = replace(
             source,
-            "let _ = tx.send(capture(data, channels, &open, &input_peak));",
-            "let captured = capture(data, channels, &open, &input_peak);\n\t\t\tbench_metrics::captured(&captured.0);\n\t\t\tbench_metrics::sent();\n\t\t\tlet _ = tx.send(captured);",
+            "let _ = tx.send(capture(data, channels, &open, &input_peak, gain));",
+            "let captured = capture(data, channels, &open, &input_peak, gain);\n\t\t\tbench_metrics::captured(&captured.0);\n\t\t\tbench_metrics::sent();\n\t\t\tlet _ = tx.send(captured);",
         )
         for expression in ("audio.push(&chunk)", "audio.prune(speech_start)"):
             source = replace(

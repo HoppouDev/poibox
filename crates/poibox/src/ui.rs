@@ -309,7 +309,7 @@ impl App {
 			"Silence".into()
 		};
 		ui.horizontal(|ui| {
-			ui.label(RichText::new("Device input level").small());
+			ui.label(RichText::new("Input level").small());
 			ui.weak(label);
 		});
 		let color = if db >= -1.0 {
@@ -323,10 +323,10 @@ impl App {
 			ui,
 			((db + 60.0) / 60.0).clamp(0.0, 1.0),
 			color,
-			"Device input level",
+			"Input level",
 		)
 		.on_hover_text(
-			"Recording device peak before recording activation. Adjust the recording level in your system's audio settings. 0 dBFS is the maximum digital level.",
+			"Input level after manual gain and before recording activation. 0 dBFS is the clipping limit.",
 		);
 	}
 
@@ -339,7 +339,7 @@ impl App {
 		if self.running() {
 			ui.label(
 				RichText::new(
-					"Stop listening to change devices. Recording activation can be adjusted while listening.",
+					"Stop listening to change devices. Input gain and recording activation can be adjusted while listening.",
 				)
 				.small()
 				.color(PEACH),
@@ -480,6 +480,26 @@ impl App {
 			}
 			ui.add_space(8.0);
 			self.input_meter(ui);
+			ui.add_space(8.0);
+			ui.label("Input gain");
+			ui.allocate_ui_with_layout(
+				egui::vec2(ui.available_width(), 28.0),
+				egui::Layout::right_to_left(egui::Align::Center),
+				|ui| {
+					let range = poibox_stt::MIN_INPUT_GAIN_DB..=poibox_stt::MAX_INPUT_GAIN_DB;
+					ui.add(
+						egui::DragValue::new(&mut self.config.input_gain_db)
+							.range(range.clone())
+							.suffix(" dB")
+							.speed(0.2),
+					);
+					ui.spacing_mut().slider_width = ui.available_width();
+					ui.add(
+						egui::Slider::new(&mut self.config.input_gain_db, range).show_value(false),
+					);
+				},
+			);
+			ui.label(RichText::new("Adjust the recording level while listening. The meter shows the adjusted signal; reduce gain if it turns red.").small().weak());
 		});
 	}
 

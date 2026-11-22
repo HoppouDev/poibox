@@ -2,7 +2,7 @@
 
 Audio capture and speech recognition with sherpa-onnx.
 
-- `start(device, model_dir, provider, open, on_text, on_activity)`
+- `start(device, model_dir, provider, gain_db, open, on_text, on_activity)`
   returns a `Listener`;
   dropping it stops the stream and the worker thread. `on_text(text, is_final)`
   gets partials and finished sentences.
@@ -19,8 +19,11 @@ Audio capture and speech recognition with sherpa-onnx.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
-- The capture downmix also measures the mono peak, before gating,
-  in the same sample pass. One relaxed atomic maximum per capture buffer
+- The capture downmix applies manual gain (-20..+30 dB, default 0) and measures
+  the resulting mono peak before gating, in the same sample pass. Samples clip
+  at ±1. `Listener::set_input_gain()` updates an atomic linear multiplier;
+  capture loads it once per buffer, without locks or exponentiation. One
+  relaxed atomic maximum per capture buffer
   publishes positive float bits. `Listener::take_input_level()` consumes the
   held peak with an atomic swap, preserving brief peaks between UI reads.
   There is no meter thread, extra audio allocation/pass, or capture mutex.
@@ -42,7 +45,7 @@ Audio capture and speech recognition with sherpa-onnx.
 - `open()` false replaces audio with silence (push to talk), which also ends
   the current sentence. The lock-free gate is sampled on the capture callback
   and queued with each buffer, so later hand movement cannot erase speech
-  waiting behind model inference. The raw input meter remains ungated.
+  waiting behind model inference. The gain-adjusted input meter remains ungated.
 - `REPLACEMENTS` fixes mishearings of "Hoppou" (whole-word, ASCII
   case-insensitive). The base list comes from LolaBeta's
   `user_replacements.yaml` (MIT).

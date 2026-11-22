@@ -18,6 +18,18 @@ use sherpa_onnx::{
 /// Sample rate both models expect.
 const RATE: i32 = 16_000;
 
+pub const MIN_INPUT_GAIN_DB: f32 = -20.0;
+pub const MAX_INPUT_GAIN_DB: f32 = 30.0;
+
+fn gain_multiplier(db: f32) -> f32 {
+	let db = if db.is_finite() {
+		db.clamp(MIN_INPUT_GAIN_DB, MAX_INPUT_GAIN_DB)
+	} else {
+		0.0
+	};
+	10.0_f32.powf(db / 20.0)
+}
+
 /// While speech continues, re-transcribe it this often (in samples) for live
 /// text; matches the chatbox rate limit, so faster would only waste CPU.
 const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
@@ -55,12 +67,19 @@ pub struct Listener {
 	running: Arc<AtomicBool>,
 	error: Arc<Mutex<Option<String>>>,
 	input_peak: Arc<AtomicU32>,
+	input_gain: Arc<AtomicU32>,
 }
 
 impl Listener {
-	/// Device peak before gating, in 0..=1, since the previous read.
+	/// Input peak after manual gain and before gating, in 0..=1, since the previous read.
 	pub fn take_input_level(&self) -> f32 {
 		f32::from_bits(self.input_peak.swap(0, Ordering::Relaxed))
+	}
+
+	/// Changes manual gain for subsequent capture buffers, without restarting recording.
+	pub fn set_input_gain(&self, db: f32) {
+		self.input_gain
+			.store(gain_multiplier(db).to_bits(), Ordering::Relaxed);
 	}
 
 	/// The recording device stream's error, if it failed (e.g. the recording device was unplugged).
@@ -83,12 +102,14 @@ impl Drop for Listener {
 /// silence while `open()` is false, which also ends the current sentence.
 /// `on_activity` reports loading stages, detected speech and transcription,
 /// including partials that the caller may choose not to display.
+/// `gain_db` sets initial manual input gain; the input meter shows the adjusted signal.
 ///
 /// Loading the models takes seconds, so call this off the UI thread.
 pub fn start(
 	device_name: &str,
 	model_dir: &Path,
 	provider: &str,
+	gain_db: f32,
 	open: impl Fn() -> bool + Send + 'static,
 	mut on_text: impl FnMut(String, bool) + Send + 'static,
 	on_activity: impl Fn(Activity) + Send + 'static,
@@ -119,6 +140,7 @@ pub fn start(
 	let (tx, rx) = mpsc::channel::<(Vec<f32>, bool)>();
 	let error = Arc::new(Mutex::new(None));
 	let input_peak = Arc::new(AtomicU32::new(0));
+	let input_gain = Arc::new(AtomicU32::new(gain_multiplier(gain_db).to_bits()));
 
 	let stream = match supported.sample_format() {
 		SampleFormat::F32 => build::<f32>(
@@ -127,6 +149,7 @@ pub fn start(
 			tx,
 			error.clone(),
 			input_peak.clone(),
+			input_gain.clone(),
 			open,
 		)?,
 		SampleFormat::I16 => build::<i16>(
@@ -135,6 +158,7 @@ pub fn start(
 			tx,
 			error.clone(),
 			input_peak.clone(),
+			input_gain.clone(),
 			open,
 		)?,
 		SampleFormat::U16 => build::<u16>(
@@ -143,6 +167,7 @@ pub fn start(
 			tx,
 			error.clone(),
 			input_peak.clone(),
+			input_gain.clone(),
 			open,
 		)?,
 		other => return Err(anyhow!("unsupported sample format {other}")),
@@ -180,6 +205,7 @@ pub fn start(
 		running,
 		error,
 		input_peak,
+		input_gain,
 	})
 }
 
@@ -347,6 +373,7 @@ fn build<T>(
 	tx: mpsc::Sender<(Vec<f32>, bool)>,
 	error: Arc<Mutex<Option<String>>>,
 	input_peak: Arc<AtomicU32>,
+	input_gain: Arc<AtomicU32>,
 	open: impl Fn() -> bool + Send + 'static,
 ) -> anyhow::Result<cpal::Stream>
 where
@@ -357,7 +384,8 @@ where
 	Ok(device.build_input_stream::<T, _, _>(
 		*config,
 		move |data: &[T], _| {
-			let _ = tx.send(capture(data, channels, &open, &input_peak));
+			let gain = f32::from_bits(input_gain.load(Ordering::Relaxed));
+			let _ = tx.send(capture(data, channels, &open, &input_peak, gain));
 		},
 		move |e| {
 			// A dropped or late buffer under load is a glitch, not a dead stream.
@@ -376,6 +404,7 @@ fn capture<T>(
 	channels: usize,
 	open: impl FnOnce() -> bool,
 	peak: &AtomicU32,
+	gain: f32,
 ) -> (Vec<f32>, bool)
 where
 	T: SizedSample,
@@ -383,12 +412,12 @@ where
 {
 	// Gate state belongs to capture time, even when recognition is processing older audio.
 	let active = open();
-	let (mono, level) = downmix(data, channels);
+	let (mono, level) = downmix(data, channels, gain);
 	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
 	(mono, active)
 }
 
-fn downmix<T>(data: &[T], channels: usize) -> (Vec<f32>, f32)
+fn downmix<T>(data: &[T], channels: usize, gain: f32) -> (Vec<f32>, f32)
 where
 	T: SizedSample,
 	f32: FromSample<T>,
@@ -398,8 +427,13 @@ where
 		.chunks(channels)
 		.map(|frame| {
 			let sample = frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32;
+			if !sample.is_finite() {
+				peak = peak.max(sample.abs());
+				return 0.0;
+			}
+			let sample = (sample * gain).clamp(-1.0, 1.0);
 			peak = peak.max(sample.abs());
-			if sample.is_finite() { sample } else { 0.0 }
+			sample
 		})
 		.collect();
 	(mono, peak.min(1.0))
@@ -411,9 +445,9 @@ fn gate_state_is_kept_with_audio_while_recognition_is_busy() {
 	let peak = AtomicU32::new(0);
 	let (tx, rx) = mpsc::channel();
 	let open = || gate.load(Ordering::Relaxed);
-	tx.send(capture(&[0.25_f32], 1, open, &peak)).unwrap();
+	tx.send(capture(&[0.25_f32], 1, open, &peak, 1.0)).unwrap();
 	gate.store(false, Ordering::Relaxed);
-	tx.send(capture(&[0.5_f32], 1, open, &peak)).unwrap();
+	tx.send(capture(&[0.5_f32], 1, open, &peak, 1.0)).unwrap();
 	gate.store(true, Ordering::Relaxed);
 	assert_eq!(rx.recv().unwrap(), (vec![0.25], true));
 	assert_eq!(rx.recv().unwrap(), (vec![0.5], false));
@@ -421,22 +455,45 @@ fn gate_state_is_kept_with_audio_while_recognition_is_busy() {
 }
 
 #[test]
+fn manual_gain_changes_audio_and_meter_together_even_with_the_gate_closed() {
+	let peak = AtomicU32::new(0);
+	for db in [-20.0, 0.0, 6.0] {
+		peak.store(0, Ordering::Relaxed);
+		let (audio, active) = capture(&[0.25_f32, -0.125], 1, || false, &peak, gain_multiplier(db));
+		let measured = f32::from_bits(peak.swap(0, Ordering::Relaxed));
+		let expected = 0.25 * 10.0_f32.powf(db / 20.0);
+		assert!(!active);
+		assert!((measured - expected).abs() < 0.00001);
+		assert_eq!(audio[0], measured);
+		assert_eq!(audio[1], -measured / 2.0);
+	}
+	let (audio, _) = capture(&[0.5_f32, -0.5], 1, || true, &peak, gain_multiplier(30.0));
+	assert_eq!(audio, [1.0, -1.0]);
+	assert_eq!(f32::from_bits(peak.load(Ordering::Relaxed)), 1.0);
+	for db in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+		assert_eq!(gain_multiplier(db), 1.0);
+	}
+	assert_eq!(gain_multiplier(100.0), gain_multiplier(MAX_INPUT_GAIN_DB));
+	assert_eq!(gain_multiplier(-100.0), gain_multiplier(MIN_INPUT_GAIN_DB));
+}
+
+#[test]
 fn input_meter_preserves_audio_and_holds_peaks_between_reads() {
 	let peak = AtomicU32::new(0);
-	let (mono, level) = downmix(&[0.25_f32, 0.75, -1.0, -0.5], 2);
+	let (mono, level) = downmix(&[0.25_f32, 0.75, -1.0, -0.5], 2, 1.0);
 	assert_eq!(mono, [0.5, -0.75]);
 	assert_eq!(level, 0.75);
 	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
-	let (mono, level) = downmix(&[8192_i16, -8192], 1);
+	let (mono, level) = downmix(&[8192_i16, -8192], 1, 1.0);
 	assert_eq!(mono, [0.25, -0.25]);
 	peak.fetch_max(level.to_bits(), Ordering::Relaxed);
 	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.75);
 	assert_eq!(f32::from_bits(peak.swap(0, Ordering::Relaxed)), 0.0);
 	assert_eq!(
-		downmix(&[f32::NAN, f32::INFINITY], 1),
+		downmix(&[f32::NAN, f32::INFINITY], 1, 1.0),
 		(vec![0.0, 0.0], 1.0)
 	);
-	assert_eq!(downmix(&[] as &[f32], 1).1, 0.0);
+	assert_eq!(downmix(&[] as &[f32], 1, 1.0).1, 0.0);
 }
 
 fn recognizer(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizer> {
@@ -542,6 +599,7 @@ fn captures_from_pipewire_default() {
 		tx,
 		error.clone(),
 		input_peak.clone(),
+		Arc::new(AtomicU32::new(1.0_f32.to_bits())),
 		|| true,
 	)
 	.unwrap();

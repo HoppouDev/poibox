@@ -216,9 +216,10 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
 1. In VRChat, turn on OSC (Action Menu → Options → OSC).
 2. In **Recording**, select a recording device, then select **Start listening**
    in the header. The primary action stays available in every view.
-   **Device input level** shows the incoming peak level while listening.
-   Its color indicates when the input approaches the digital limit.
-   Adjust the recording level in your system's audio settings.
+   **Input gain** adjusts the recording level from -20 to +30 dB and can change
+   while listening. It defaults to 0 dB and is remembered between sessions.
+   **Input level** shows the adjusted peak level, so slider changes appear on
+   the meter. Reduce gain if the meter turns red to avoid clipping.
    **Live** shows the chatbox preview, device level and session summary. Copy
    recognized text or clear the local preview using the buttons below it.
    The activity indicator shows **Listening** when speech is detected,
