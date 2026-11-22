@@ -60,6 +60,11 @@ app, so it never starts SteamVR itself). Building needs CMake.
 - Dashboard and startup APIs require an active runtime directory containing the
   native SteamVR server. xrizer advertises these interfaces but aborts on
   unimplemented dashboard calls; reject them before creating graphics or
-  querying registration. Tracking remains available through xrizer. The ignored
+  querying registration. xrizer only creates OpenVR controllers after a
+  compositor frame loop, which background apps never run, so on Linux `xr.rs`
+  reads HMD/grip poses from a headless OpenXR session (`XR_MND_headless`,
+  `khr/simple_controller` bindings, loader `libopenxr_loader.so.1`) instead.
+  The OpenVR context stays open for Quit and reconnects. Ignored
+  `tracks_both_controllers_through_a_headless_session` needs WiVRn. The ignored
   `xrizer_tracks_without_calling_steamvr_dashboard_stubs` test needs connected
   WiVRn/xrizer and verifies the panel-enabled worker survives and shuts down.

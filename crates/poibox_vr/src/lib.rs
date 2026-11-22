@@ -16,6 +16,8 @@ mod panel;
 mod startup;
 pub use startup::{STARTUP_ARGUMENT, Startup, StartupStatus};
 mod texture;
+#[cfg(target_os = "linux")]
+mod xr;
 pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, PanelEvent};
 
 // Dashboard interfaces also exist in xrizer, but calling their stubs aborts the process.
@@ -171,6 +173,14 @@ fn watch(
 	let mut panel_retry = Instant::now() - Duration::from_secs(3);
 	let mut startup_checked = Instant::now() - Duration::from_secs(1);
 	let mut last_tracking = None;
+	#[cfg(target_os = "linux")]
+	let mut openxr = if steamvr_dashboard_available(context) {
+		None
+	} else {
+		xr::Tracker::new()
+			.inspect_err(|e| tracing::warn!("OpenXR controller tracking unavailable: {e:#}"))
+			.ok()
+	};
 	while state.running.load(Ordering::Relaxed) {
 		while let Some((info, _)) =
 			system.poll_next_event_with_pose(TrackingUniverseOrigin::Standing)
@@ -203,13 +213,24 @@ fn watch(
 			.and_then(|i| poses.get(i.0 as usize));
 		let head_usable = usable_pose(head);
 		let hand_usable = hand.is_some_and(usable_pose);
-		let tracking = (left, index.map(|i| i.0), head_usable, hand_usable);
 		let measured = hand.filter(|_| head_usable && hand_usable).map(|hand| {
 			distance(
 				head.device_to_absolute_tracking(),
 				hand.device_to_absolute_tracking(),
 			)
 		});
+		// shortcut: an OpenXR failure falls back to OpenVR poses until SteamVR reconnects.
+		#[cfg(target_os = "linux")]
+		let (hand_usable, measured) = match openxr.as_mut().map(|t| t.distance(left)) {
+			Some(Ok(measured)) => (measured.is_some(), measured),
+			Some(Err(e)) => {
+				tracing::warn!("OpenXR controller tracking stopped: {e:#}");
+				openxr = None;
+				(false, None)
+			}
+			None => (hand_usable, measured),
+		};
+		let tracking = (left, index.map(|i| i.0), head_usable, hand_usable);
 		let trigger = state.distance();
 		let was_near = state.near();
 		let expired = state.gate.expired(Instant::now());
