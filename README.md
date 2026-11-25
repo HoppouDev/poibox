@@ -261,7 +261,7 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    Pauses determine sentence boundaries;
    continuous speech can be split after 15 seconds.
    While chatbox output is on, VRChat shows its typing indicator above you
-   while poibox hears and transcribes speech.
+   from when poibox hears speech until its text appears in the chatbox.
    With speech synthesis on, **Show each sentence as it is spoken** (enabled by
    default) adds each sentence to the chatbox when its voice starts playing,
    instead of showing the whole text at once; interim text is not sent. Your

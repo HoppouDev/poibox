@@ -1,7 +1,7 @@
 // Release builds are GUI apps, so Windows opens no console window; debug builds keep it for logs.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -75,6 +75,8 @@ struct App {
 	chatbox_join: Arc<AtomicU32>,
 	/// Chatbox text following synthesized speech, kept across utterances.
 	spoken: Arc<Mutex<spoken::Spoken>>,
+	/// Finished utterances whose first sentence is not in the chatbox yet; keeps typing shown.
+	awaiting_text: Arc<AtomicUsize>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
 	input_level_db: f32,
@@ -122,6 +124,7 @@ impl Default for App {
 			chatbox_per_sentence: Arc::new(AtomicBool::new(config.chatbox_per_sentence)),
 			chatbox_join: Arc::new(AtomicU32::new(config.chatbox_join_seconds.to_bits())),
 			spoken: Arc::default(),
+			awaiting_text: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
 			input_level_db: f32::NEG_INFINITY,
@@ -285,6 +288,10 @@ impl App {
 		}
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let (typing_chatbox, typing_enabled) = (chatbox.clone(), send_chatbox.clone());
+		let awaiting_text = self.awaiting_text.clone();
+		let typing_awaiting = awaiting_text.clone();
+		let hearing = Arc::new(AtomicBool::new(false));
+		let typing_hearing = hearing.clone();
 		let wait_for_sentence = self.wait_for_sentence.clone();
 		let chatbox_per_sentence = self.chatbox_per_sentence.clone();
 		let (chatbox_join, spoken) = (self.chatbox_join.clone(), self.spoken.clone());
@@ -377,6 +384,9 @@ impl App {
 								let (chatbox, send_chatbox, font) =
 									(chatbox.clone(), send_chatbox.clone(), font.clone());
 								let (chatbox_join, spoken) = (chatbox_join.clone(), spoken.clone());
+								let (awaiting_text, hearing) =
+									(awaiting_text.clone(), hearing.clone());
+								awaiting_text.fetch_add(1, Ordering::Relaxed);
 								let mut continues = false;
 								Box::new(move |sentence: &str, delay, length| {
 									let join = f32::from_bits(chatbox_join.load(Ordering::Relaxed));
@@ -387,15 +397,26 @@ impl App {
 										Duration::from_secs_f32(join.max(0.0)),
 										continues,
 									);
+									let continues_before = continues;
 									continues = true;
 									let message = font.lock().unwrap().apply(&text);
 									let (chatbox, send_chatbox) =
 										(chatbox.clone(), send_chatbox.clone());
 									// shortcut: one sleeping thread per sentence; fine at speech rates.
+									let (awaiting_text, hearing) =
+										(awaiting_text.clone(), hearing.clone());
+									let first = !continues_before;
 									std::thread::spawn(move || {
 										std::thread::sleep(delay);
 										if send_chatbox.load(Ordering::Relaxed) {
 											chatbox.set(&message);
+										}
+										// The text typing announced is visible now.
+										if first
+											&& awaiting_text.fetch_sub(1, Ordering::Relaxed) == 1
+											&& !hearing.load(Ordering::Relaxed)
+										{
+											chatbox.set_typing(false);
 										}
 									});
 								}) as poibox_tts::OnSentence
@@ -413,9 +434,13 @@ impl App {
 						ctx.request_repaint();
 					},
 					move |next| {
-						// Typing while speech is heard or transcribed, if text will follow.
-						typing_chatbox
-							.set_typing(typing_enabled.load(Ordering::Relaxed) && next.is_speech());
+						// Typing from hearing speech until its text appears in the chatbox.
+						typing_hearing.store(next.is_speech(), Ordering::Relaxed);
+						if next.is_speech() {
+							typing_chatbox.set_typing(typing_enabled.load(Ordering::Relaxed));
+						} else if typing_awaiting.load(Ordering::Relaxed) == 0 {
+							typing_chatbox.set_typing(false);
+						}
 						let mut current = activity.lock().unwrap();
 						if *current != next {
 							*current = next;
@@ -460,8 +485,12 @@ impl App {
 		let relaxed = Ordering::Relaxed;
 		self.hand_to_talk.store(self.config.hand_to_talk, relaxed);
 		self.send_chatbox.store(self.config.chatbox, relaxed);
-		if !self.config.chatbox {
+		if !self.config.chatbox || !self.running() {
 			self.chatbox.set_typing(false);
+		}
+		if !self.running() {
+			// Utterances dropped with the voice never show text; nothing is awaited.
+			self.awaiting_text.store(0, Ordering::Relaxed);
 		}
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);

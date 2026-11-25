@@ -21,7 +21,9 @@ Rate-limited sender for the VRChat chatbox over OSC.
   text rate limit never delays it. Like text, a state that reached no client is
   retried up to 5 times (500 ms apart). The app sets it while
   `Activity::is_speech()` (hearing or transcribing, never model loading) and
-  chatbox output is on; disabling chatbox output clears it.
+  chatbox output is on. With sentence sync, `awaiting_text` counts finished
+  utterances whose first sentence is not shown yet; typing stays on until that
+  text is sent. Disabling chatbox output or stopping listening clears it.
 - Never test against a fake `VRChat-Client-*` service: mDNS lowercases the
   registered name, the case-sensitive pattern skips it, and messages reach any
   real VRChat on the network instead.
