@@ -109,7 +109,7 @@ impl Default for Config {
 			jarvis_fetch_pages: true,
 			jarvis_osc_tools: true,
 			jarvis_memory: true,
-			jarvis_voice: "bf_emma".into(),
+			jarvis_voice: "af_jessica".into(),
 		}
 	}
 }
