@@ -136,8 +136,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   the whole button, which is sized from `WIDEST_ACTION` so labels never overlap
   the icon. `brand()` centres the logo on the lowercase letters, not the text
   box.
-- `footer()` is a slim status bar of `chip()`s (icon, optional status dot,
-  small text) that open the page controlling them: compute device (warning when
+- `footer()` is a slim status bar of `chip()`s (icon and small text in the
+  status colour) that open the page controlling them: compute device (warning when
   the selected adapter is missing), recording activation/SteamVR state and
   installation progress. SteamVR panel actions sit on the right.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it

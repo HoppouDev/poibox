@@ -122,36 +122,24 @@ impl App {
 				(Lucide::Cpu, SUBTEXT)
 			};
 			let compute = self.compute_label().to_owned();
-			if chip(ui, icon, &compute, color, None)
+			if chip(ui, icon, &compute, color)
 				.on_hover_text("Compute settings")
 				.clicked()
 			{
 				self.navigate(Page::Compute);
 			}
 			let activation = if !self.config.hand_to_talk {
-				chip(ui, Lucide::Mic, "Continuous recording", SUBTEXT, None)
+				chip(ui, Lucide::Mic, "Continuous recording", SUBTEXT)
 			} else if self.hand.connected() {
-				chip(
-					ui,
-					Lucide::Headset,
-					"SteamVR connected",
-					SUBTEXT,
-					Some(GREEN),
-				)
+				chip(ui, Lucide::Headset, "SteamVR connected", GREEN)
 			} else {
-				chip(
-					ui,
-					Lucide::Headset,
-					"SteamVR offline",
-					SUBTEXT,
-					Some(OVERLAY0),
-				)
+				chip(ui, Lucide::Headset, "SteamVR offline", OVERLAY0)
 			};
 			if activation.on_hover_text("Recording activation").clicked() {
 				self.navigate(Page::Recording);
 			}
 			if self.installer.busy()
-				&& chip(ui, Lucide::Download, "Installing…", PEACH, None)
+				&& chip(ui, Lucide::Download, "Installing…", PEACH)
 					.on_hover_text("Open Downloads")
 					.clicked()
 			{
@@ -164,7 +152,7 @@ impl App {
 						if ui.small_button("Close poibox").clicked() {
 							self.quit_requested = true;
 						}
-						chip(ui, Lucide::Glasses, "Panel open", SUBTEXT, Some(GREEN));
+						chip(ui, Lucide::Glasses, "Panel open", GREEN);
 					} else if ui.small_button("Open in SteamVR").clicked() {
 						panel.show();
 					}
@@ -1512,20 +1500,13 @@ fn status(ui: &mut egui::Ui, icon: Lucide, color: Color32, text: &str) {
 	});
 }
 
-/// A compact footer status: icon (or a coloured status dot before it) and small text,
-/// highlighted on hover because it opens the related page.
-fn chip(
-	ui: &mut egui::Ui,
-	icon: Lucide,
-	text: &str,
-	color: Color32,
-	dot: Option<Color32>,
-) -> egui::Response {
+/// A compact footer status: icon and small text in the status colour, highlighted
+/// on hover because it opens the related page.
+fn chip(ui: &mut egui::Ui, icon: Lucide, text: &str, color: Color32) -> egui::Response {
 	let galley =
 		ui.painter()
 			.layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.0), color);
-	let dot_width = if dot.is_some() { 10.0 } else { 0.0 };
-	let size = egui::vec2(8.0 + dot_width + 13.0 + 6.0 + galley.size().x + 8.0, 22.0);
+	let size = egui::vec2(8.0 + 13.0 + 6.0 + galley.size().x + 8.0, 22.0);
 	let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
 	let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
 	response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
@@ -1534,10 +1515,6 @@ fn chip(
 		painter.rect_filled(rect, 6.0, SURFACE0);
 	}
 	let mut x = rect.left() + 8.0;
-	if let Some(dot) = dot {
-		painter.circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, dot);
-		x += dot_width;
-	}
 	icon.size(13.0).color(color).image().paint_at(
 		ui,
 		egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 6.5), egui::vec2(13.0, 13.0)),
