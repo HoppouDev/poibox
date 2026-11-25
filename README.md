@@ -327,7 +327,7 @@ limits are shown and the output limit is respected. **Nitro routing** asks
 OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
 Jarvis look up current information, only when a question needs it;
 OpenRouter charges a small fee per search.
-Jarvis can always check your local date and time.
+Jarvis can always check the date and time: yours, UTC, or at any UTC offset.
 **Read web pages** lets Jarvis open a public page when it needs the full text;
 it needs a model that supports tool calls, and local or private network
 addresses are never read. **Avatar and OSC control** lets Jarvis read your
