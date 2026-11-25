@@ -38,8 +38,8 @@ fn brand(ui: &mut egui::Ui, compact: bool) {
 			row.pos.y + row.glyphs.first().map_or(0.0, |glyph| glyph.pos.y)
 		});
 		// IBM Plex's lowercase letters are centred about 0.26 em above the baseline;
-		// raised a further 2 px to sit optically level with the logo.
-		let top = middle + 0.26 * SIZE - baseline - 2.0;
+		// raised a further 1 px to sit optically level with the logo.
+		let top = middle + 0.26 * SIZE - baseline - 1.0;
 		ui.painter()
 			.galley(egui::pos2(rect.left() + ICON + 8.0, top), galley, TEXT);
 	}
@@ -105,29 +105,33 @@ impl App {
 				});
 			});
 		egui::CentralPanel::default()
-			.frame(egui::Frame::new().fill(BASE).inner_margin(20))
+			.frame(egui::Frame::new().fill(BASE))
 			.show(ui, |ui| {
 				egui::ScrollArea::vertical()
 					.id_salt(self.page as u8)
 					.auto_shrink([false, false])
 					.show(ui, |ui| {
-						if !self.error.is_empty() {
-							card(ui, Lucide::CircleAlert, "Unable to continue", |ui| {
-								ui.add(
-									egui::Label::new(RichText::new(&self.error).color(RED)).wrap(),
-								);
-								if ui.small_button("Dismiss").clicked() {
-									self.error.clear();
-								}
-							});
-						}
-						match self.page {
-							Page::Live => self.live_view(ui),
-							Page::Recording => self.recording_view(ui),
-							Page::Output => self.output_view(ui),
-							Page::Downloads => self.downloads_view(ui),
-							Page::Compute => self.compute_view(ui),
-						}
+						// The margin scrolls with the content, so nothing is clipped short of the edges.
+						egui::Frame::new().inner_margin(20).show(ui, |ui| {
+							if !self.error.is_empty() {
+								card(ui, Lucide::CircleAlert, "Unable to continue", |ui| {
+									ui.add(
+										egui::Label::new(RichText::new(&self.error).color(RED))
+											.wrap(),
+									);
+									if ui.small_button("Dismiss").clicked() {
+										self.error.clear();
+									}
+								});
+							}
+							match self.page {
+								Page::Live => self.live_view(ui),
+								Page::Recording => self.recording_view(ui),
+								Page::Output => self.output_view(ui),
+								Page::Downloads => self.downloads_view(ui),
+								Page::Compute => self.compute_view(ui),
+							}
+						});
 					});
 			});
 	}
@@ -219,7 +223,8 @@ impl App {
 			}
 			if response.hovered() && !selected {
 				hovered = Some(index);
-				painter.rect_filled(rect.shrink2(egui::vec2(4.0, 5.0)), 7.0, SURFACE0);
+				// Inset past a selected neighbour's outward curve, which reaches ROUND into this tab.
+				painter.rect_filled(rect.shrink2(egui::vec2(ROUND + 2.0, 5.0)), 7.0, SURFACE0);
 			}
 			if selected {
 				let bottom = rect.bottom();
@@ -238,15 +243,17 @@ impl App {
 					(rect.left() - ROUND, rect.left() - ROUND),
 					(rect.right(), rect.right() + ROUND),
 				] {
-					painter.rect_filled(
-						egui::Rect::from_min_size(
-							egui::pos2(corner, bottom - ROUND),
-							egui::vec2(ROUND, ROUND),
-						),
-						0.0,
-						BASE,
+					let square = egui::Rect::from_min_size(
+						egui::pos2(corner, bottom - ROUND),
+						egui::vec2(ROUND, ROUND),
 					);
-					painter.circle_filled(egui::pos2(centre, bottom - ROUND), ROUND, MANTLE);
+					painter.rect_filled(square, 0.0, BASE);
+					// Clipped to the square: the full circle would erase the neighbour's hover fill.
+					painter.with_clip_rect(square).circle_filled(
+						egui::pos2(centre, bottom - ROUND),
+						ROUND,
+						MANTLE,
+					);
 				}
 			}
 			let color = if selected { TEXT } else { SUBTEXT };
@@ -368,7 +375,7 @@ impl App {
 			response
 		};
 		let painter = ui.painter();
-		let round = rect.height() / 2.0;
+		let round = 8.0;
 		painter.rect_filled(rect, round, fill);
 		if let Some(stroke) = stroke {
 			painter.rect_stroke(
