@@ -124,6 +124,8 @@ impl Default for App {
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
 		paths.gpu = config.compute_device.is_gpu();
 		let installer = Installer::new(&paths);
+		// One OSC connection, shared by the chatbox and Jarvis's avatar tools.
+		let chatbox = Arc::new(poibox_osc::Chatbox::new());
 		let mut app = Self {
 			devices: poibox_stt::input_devices(),
 			outputs: poibox_tts::output_devices(),
@@ -146,7 +148,7 @@ impl Default for App {
 			awaiting_text: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
-			jarvis: Arc::new(jarvis::Jarvis::new()),
+			jarvis: Arc::new(jarvis::Jarvis::new(Some(chatbox.clone()))),
 			jarvis_settings: Arc::default(),
 			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
 			jarvis_key: jarvis::load_key(),
@@ -158,7 +160,7 @@ impl Default for App {
 			level_updated: Instant::now(),
 			config,
 			saved,
-			chatbox: Arc::default(),
+			chatbox,
 			listener: None,
 			starting: None,
 			heard: Arc::default(),
@@ -606,6 +608,7 @@ impl App {
 			settings.nitro = self.config.jarvis_nitro;
 			settings.web_search = self.config.jarvis_web_search;
 			settings.fetch_pages = self.config.jarvis_fetch_pages;
+			settings.osc_tools = self.config.jarvis_osc_tools;
 			settings.key.clone_from(&self.jarvis_key);
 		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {

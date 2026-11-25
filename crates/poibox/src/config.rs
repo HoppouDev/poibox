@@ -65,6 +65,8 @@ pub struct Config {
 	pub jarvis_web_search: bool,
 	/// Let Jarvis read public web pages through a tool call.
 	pub jarvis_fetch_pages: bool,
+	/// Let Jarvis read and set avatar parameters and other VRChat OSC values.
+	pub jarvis_osc_tools: bool,
 }
 
 impl Default for Config {
@@ -101,6 +103,7 @@ impl Default for Config {
 			jarvis_nitro: true,
 			jarvis_web_search: true,
 			jarvis_fetch_pages: true,
+			jarvis_osc_tools: true,
 		}
 	}
 }
@@ -207,6 +210,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		jarvis_nitro: false,
 		jarvis_web_search: false,
 		jarvis_fetch_pages: false,
+		jarvis_osc_tools: false,
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);

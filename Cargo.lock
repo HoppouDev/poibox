@@ -4525,6 +4525,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs",
+ "poibox_osc",
  "reqwest",
  "rig-core",
  "serde_json",
@@ -4536,6 +4537,7 @@ dependencies = [
 name = "poibox_osc"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tokio",
  "tracing",
  "vrchat_osc",

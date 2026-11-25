@@ -3,8 +3,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use vrchat_osc::VRChatOsc;
+use vrchat_osc::models::OscNode;
 use vrchat_osc::rosc::{OscMessage, OscPacket, OscType};
 
 /// VRChat's chatbox text budget, counted in UTF-16 code units.
@@ -22,6 +23,22 @@ pub struct Chatbox {
 	tx: Arc<watch::Sender<String>>,
 	typing: watch::Sender<bool>,
 	delayed: mpsc::UnboundedSender<(Instant, Delayed)>,
+	requests: mpsc::UnboundedSender<Request>,
+}
+
+/// A value sent to a VRChat OSC address.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+	Bool(bool),
+	Int(i32),
+	Float(f32),
+	Text(String),
+}
+
+/// OSC work for the task that owns the connection, answered on `reply`.
+enum Request {
+	Query(String, oneshot::Sender<Result<String, String>>),
+	Send(String, Value, oneshot::Sender<Result<(), String>>),
 }
 
 /// Produces text at its due time, or `None` to send nothing.
@@ -33,13 +50,14 @@ impl Chatbox {
 		let tx = Arc::new(tx);
 		let (typing, typing_rx) = watch::channel(false);
 		let (delayed, delayed_rx) = mpsc::unbounded_channel();
+		let (requests, requests_rx) = mpsc::unbounded_channel();
 		let text = tx.clone();
 		std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread()
 				.enable_all()
 				.build();
 			match runtime {
-				Ok(runtime) => runtime.block_on(run(rx, typing_rx, delayed_rx, text)),
+				Ok(runtime) => runtime.block_on(run(rx, typing_rx, delayed_rx, requests_rx, text)),
 				Err(e) => tracing::error!("failed to start OSC runtime: {e}"),
 			}
 		});
@@ -47,7 +65,28 @@ impl Chatbox {
 			tx,
 			typing,
 			delayed,
+			requests,
 		}
+	}
+
+	/// VRChat's OSCQuery node at `path` (such as `/avatar/parameters`): one
+	/// `path type = value` line per endpoint below it.
+	pub async fn query(&self, path: &str) -> Result<String, String> {
+		let (reply, answer) = oneshot::channel();
+		self.requests
+			.send(Request::Query(path.to_owned(), reply))
+			.map_err(|_| "OSC is not running".to_owned())?;
+		answer.await.map_err(|_| "OSC is not running".to_owned())?
+	}
+
+	/// Sends `value` to a VRChat OSC address. Avatar parameters get the type
+	/// their OSCQuery entry declares, so `1` reaches a float parameter as `1.0`.
+	pub async fn send(&self, address: &str, value: Value) -> Result<(), String> {
+		let (reply, answer) = oneshot::channel();
+		self.requests
+			.send(Request::Send(address.to_owned(), value, reply))
+			.map_err(|_| "OSC is not running".to_owned())?;
+		answer.await.map_err(|_| "OSC is not running".to_owned())?
 	}
 
 	/// Sets the text `make` returns once `delay` has passed, in the order queued.
@@ -91,6 +130,7 @@ async fn run(
 	rx: watch::Receiver<String>,
 	typing: watch::Receiver<bool>,
 	delayed: mpsc::UnboundedReceiver<(Instant, Delayed)>,
+	requests: mpsc::UnboundedReceiver<Request>,
 	text: Arc<watch::Sender<String>>,
 ) {
 	let osc = match VRChatOsc::new(None).await {
@@ -101,9 +141,141 @@ async fn run(
 	tokio::join!(
 		send_text(&osc, rx),
 		send_typing(&osc, typing),
-		send_delayed(delayed, &text)
+		send_delayed(delayed, &text),
+		handle_requests(&osc, requests)
 	);
 	osc.shutdown().await;
+}
+
+const CLIENT: &str = "VRChat-Client-*";
+/// Endpoint lines returned by one query, so a large avatar stays readable.
+const MAX_ENDPOINTS: usize = 200;
+
+/// Ends when the `Chatbox` is dropped.
+async fn handle_requests(osc: &VRChatOsc, mut rx: mpsc::UnboundedReceiver<Request>) {
+	while let Some(request) = rx.recv().await {
+		match request {
+			Request::Query(path, reply) => {
+				let _ = reply.send(fetch_node(osc, &path).await.map(|node| {
+					let mut lines = Vec::new();
+					endpoints(&node, &mut lines);
+					if lines.len() > MAX_ENDPOINTS {
+						let more = lines.len() - MAX_ENDPOINTS;
+						lines.truncate(MAX_ENDPOINTS);
+						lines.push(format!("… and {more} more; query a narrower path"));
+					}
+					if lines.is_empty() {
+						"No values at this path".to_owned()
+					} else {
+						lines.join("\n")
+					}
+				}));
+			}
+			Request::Send(address, value, reply) => {
+				let _ = reply.send(send_value(osc, &address, value).await);
+			}
+		}
+	}
+}
+
+async fn fetch_node(osc: &VRChatOsc, path: &str) -> Result<OscNode, String> {
+	match osc.get_parameter(path, CLIENT).await.into_iter().next() {
+		Some((_, Ok(node))) => Ok(node),
+		Some((_, Err(error))) => Err(format!("VRChat has no OSCQuery node at {path}: {error}")),
+		None => Err("VRChat was not found on the network".to_owned()),
+	}
+}
+
+/// `path type = value` for every endpoint under `node`, sorted by path.
+fn endpoints(node: &OscNode, lines: &mut Vec<String>) {
+	if node.osc_type.is_some() || node.value.is_some() {
+		let tag = |value: serde_json::Value| value.as_str().map(str::to_owned).unwrap_or_default();
+		let osc_type = node
+			.osc_type
+			.as_ref()
+			.and_then(|t| serde_json::to_value(t).ok())
+			.map(tag);
+		let value = node
+			.value
+			.as_ref()
+			.and_then(|v| serde_json::to_string(v).ok());
+		lines.push(format!(
+			"{} {} = {}",
+			node.full_path,
+			osc_type.unwrap_or_default(),
+			value.unwrap_or_else(|| "?".into())
+		));
+	}
+	let mut children: Vec<_> = node.contents.values().collect();
+	children.sort_by(|a, b| a.full_path.cmp(&b.full_path));
+	for child in children {
+		endpoints(child, lines);
+	}
+}
+
+async fn send_value(osc: &VRChatOsc, address: &str, value: Value) -> Result<(), String> {
+	if !address.starts_with('/') {
+		return Err("OSC addresses start with /".to_owned());
+	}
+	let declared = if address.starts_with("/avatar/parameters/") {
+		let node = fetch_node(osc, address).await?;
+		node.osc_type
+			.as_ref()
+			.and_then(|t| serde_json::to_value(t).ok())
+	} else {
+		None
+	};
+	let arg = typed(value, declared.as_ref().and_then(|t| t.as_str()))?;
+	let message = OscMessage {
+		addr: address.to_owned(),
+		args: vec![arg],
+	};
+	match osc.send(OscPacket::Message(message), CLIENT).await {
+		Ok(0) => Err("VRChat was not found on the network".to_owned()),
+		Ok(_) => Ok(()),
+		Err(error) => Err(format!("Could not send: {error}")),
+	}
+}
+
+/// `value` as the OSC argument a declared type tag (`T`/`F`, `i`, `f`, `s`) expects.
+fn typed(value: Value, declared: Option<&str>) -> Result<OscType, String> {
+	let number = |value: &Value| match value {
+		Value::Bool(b) => Some(f32::from(u8::from(*b))),
+		Value::Int(i) => Some(*i as f32),
+		Value::Float(f) => Some(*f),
+		Value::Text(_) => None,
+	};
+	Ok(match declared {
+		Some("T" | "F") => OscType::Bool(match value {
+			Value::Bool(b) => b,
+			ref other => number(other).ok_or("This parameter takes true or false")? != 0.0,
+		}),
+		Some("i") => OscType::Int(
+			number(&value)
+				.ok_or("This parameter takes a number")?
+				.round() as i32,
+		),
+		Some("f") => OscType::Float(number(&value).ok_or("This parameter takes a number")?),
+		_ => match value {
+			Value::Bool(b) => OscType::Bool(b),
+			Value::Int(i) => OscType::Int(i),
+			Value::Float(f) => OscType::Float(f),
+			Value::Text(s) => OscType::String(s),
+		},
+	})
+}
+
+#[test]
+fn coerces_values_to_the_declared_parameter_type() {
+	assert_eq!(typed(Value::Int(1), Some("f")), Ok(OscType::Float(1.0)));
+	assert_eq!(typed(Value::Float(2.6), Some("i")), Ok(OscType::Int(3)));
+	assert_eq!(typed(Value::Int(0), Some("T")), Ok(OscType::Bool(false)));
+	assert_eq!(typed(Value::Bool(true), Some("F")), Ok(OscType::Bool(true)));
+	assert!(typed(Value::Text("x".into()), Some("f")).is_err());
+	assert_eq!(
+		typed(Value::Text("hi".into()), None),
+		Ok(OscType::String("hi".into()))
+	);
 }
 
 /// Ends when the `Chatbox` is dropped.
@@ -357,4 +529,45 @@ fn fit_keeps_tail() {
 		.collect::<Vec<_>>()
 		.join("\n");
 	assert_eq!(fit(&lines), "3\n4\n5\n6\n7\n8\n9\n10\n11");
+}
+
+#[test]
+fn type_tags_serialize_as_letters() {
+	use vrchat_osc::models::{OscType as Tag, OscTypeTag};
+	for (tag, letter) in [
+		(Tag::Float32, "f"),
+		(Tag::Int32, "i"),
+		(Tag::True, "T"),
+		(Tag::OscString, "s"),
+	] {
+		assert_eq!(
+			serde_json::to_value(OscTypeTag::new(vec![tag])).unwrap(),
+			letter
+		);
+	}
+}
+
+#[test]
+#[ignore = "needs a running VRChat; only reads over OSCQuery"]
+fn lists_avatar_parameters() {
+	let chatbox = Chatbox::new();
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.unwrap();
+	let mut listing = Err(String::new());
+	for _ in 0..20 {
+		std::thread::sleep(Duration::from_millis(500));
+		listing = runtime.block_on(chatbox.query("/avatar/parameters"));
+		if listing.is_ok() {
+			break;
+		}
+	}
+	let listing = listing.unwrap();
+	println!(
+		"{} lines; first: {:?}",
+		listing.lines().count(),
+		listing.lines().next()
+	);
+	assert!(listing.contains("/avatar/parameters/"), "{listing}");
 }

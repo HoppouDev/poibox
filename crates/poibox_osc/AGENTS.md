@@ -19,6 +19,13 @@ Rate-limited sender for the VRChat chatbox over OSC.
 - `set_after(delay, make)` queues a closure on a third task that sleeps until
   each due time in order, then publishes `make()`'s text (`None` sends nothing).
   It replaces one OS thread per delayed chatbox update.
+- `query(path)` and `send(address, Value)` (async, any runtime) go through a
+  request channel to a fourth task on the OSC runtime. `query` reads VRChat's
+  OSCQuery node (`get_parameter`) and lists endpoints as `path type = value`,
+  sorted, capped at 200 lines. `send` reads an avatar parameter's declared type
+  tag first (`T`/`F`, `i`, `f`) and converts the value (`typed`); other
+  addresses use the value as given. `lists_avatar_parameters` (ignored) only
+  reads from a running VRChat.
 - `set_typing(bool)` is a second latest-wins channel sending
   `/chatbox/typing [bool]` on its own task (joined with the text task), so the
   text rate limit never delays it. Like text, a state that reached no client is

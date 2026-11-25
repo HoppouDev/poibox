@@ -1209,6 +1209,14 @@ impl App {
 				.small()
 				.weak(),
 			);
+			ui.checkbox(&mut self.config.jarvis_osc_tools, "Avatar and OSC control");
+			ui.label(
+				RichText::new(
+					"Lets Jarvis read your avatar parameters over OSCQuery and change them or send other VRChat OSC messages when you ask, such as \"Jarvis, turn on my hat\".",
+				)
+				.small()
+				.weak(),
+			);
 			let status = self.jarvis_status.lock().unwrap().clone();
 			if !status.is_empty() {
 				ui.label(RichText::new(status).small().color(PEACH));
