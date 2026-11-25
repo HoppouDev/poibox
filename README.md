@@ -252,8 +252,8 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    **Poi sounds → Choose folder…** opens your system's folder picker. When a
    finished sentence is only "poi", poibox plays a random WAV, MP3, Ogg or FLAC
    file from that folder instead of speaking it; the chatbox still shows the
-   text. Speech synthesis must be enabled. The folder can change while
-   listening; **Clear** turns the sounds off.
+   text. Speech synthesis must be enabled. Stop listening to change the
+   folder; **Clear** turns the sounds off.
    VRChat running through Proton can receive chatbox OSC on the same machine.
    **Wait for sentence completion** is enabled by default. The chatbox and
    preview update after a pause, so others do not see unfinished text that

@@ -10,6 +10,10 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   `phonemize` returns sentence text beside phonemes; Kokoro's callbacks arrive
   one per sentence, in order. With no audio, the whole text is reported at once.
   Keep `first = false;` last in the chunk callback: benchmark anchors use it.
+- Synthesis waits while more than `MAX_AHEAD` (30 s) is queued and the output
+  streams are alive, bounding memory for long Read aloud text. Chunk handlers
+  run inside a `catch_unwind`: sherpa's C++ callback cannot unwind, so a panic
+  stops only that utterance. Poi sounds decode at most `MAX_SOUND_SECONDS` (30).
 - `play_sound(path, text, on_sentence)` queues an audio file on the same worker
   as speech, so it plays in order on every output. `decode()` uses symphonia
   (WAV/PCM, MP3, Ogg Vorbis, FLAC only), mixes to mono and resamples per output.

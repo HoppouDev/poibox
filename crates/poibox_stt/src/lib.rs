@@ -34,6 +34,10 @@ fn gain_multiplier(db: f32) -> f32 {
 /// text; matches the chatbox rate limit, so faster would only waste CPU.
 const PARTIAL_EVERY: usize = RATE as usize * 3 / 2;
 
+/// VAD's maximum speech duration only encourages a cut; continuous speech-like
+/// noise could otherwise keep one segment, its buffer and re-decoding growing forever.
+const FORCE_FINAL_AFTER: usize = RATE as usize * 30;
+
 /// Detects the quiet tail VAD waits through before ending a segment, so an interim
 /// decode there doesn't delay the final. Relative to the utterance's loudest
 /// audio, so recording level and gain don't matter.
@@ -295,6 +299,7 @@ fn transcribe(
 	let mut audio = audio::Audio::default();
 	let mut speech_start = None;
 	let mut since_partial = 0;
+	let mut active = 0;
 	let mut pause = Pause::default();
 	let drain = |emit: &mut dyn FnMut(&[f32], bool), audio: &mut audio::Audio| {
 		let mut finished = false;
@@ -311,15 +316,21 @@ fn transcribe(
 	for chunk in chunks {
 		audio.push(&chunk);
 		vad.accept_waveform(&chunk);
+		if active >= FORCE_FINAL_AFTER {
+			// Spelled out so the benchmark keeps one anchor at the end-of-stream flush.
+			VoiceActivityDetector::flush(vad);
+		}
 		if drain(&mut emit, &mut audio) {
 			speech_start = None;
 			since_partial = 0;
+			active = 0;
 			pause = Pause::default();
 		}
 		let paused = pause.update(&chunk);
 		if vad.detected() {
 			let start = *speech_start.get_or_insert_with(|| audio.onset());
 			since_partial += chunk.len();
+			active += chunk.len();
 			// Waits out pauses: they are usually the end, where the final follows.
 			if since_partial >= PARTIAL_EVERY && !paused {
 				since_partial = 0;
@@ -328,6 +339,7 @@ fn transcribe(
 		} else {
 			// Detection ended; a blip too short for a segment must not leak into the next one.
 			since_partial = 0;
+			active = 0;
 			speech_start = None;
 			pause = Pause::default();
 		}

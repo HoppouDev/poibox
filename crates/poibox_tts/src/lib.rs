@@ -188,6 +188,15 @@ impl Playback {
 				// Each sentence plays as soon as it is generated, while later ones are synthesized.
 				let kokoro_rate = voice.tts.sample_rate() as f64;
 				voice.generate(&text, move |chunk, sentence| {
+					// Generation runs ahead of playback; keep at most MAX_AHEAD queued while
+					// the streams (the queue's other owners) are alive.
+					while buffered(&outputs) > MAX_AHEAD
+						&& outputs
+							.first()
+							.is_some_and(|(_, queue, _)| Arc::strong_count(queue) > 1)
+					{
+						std::thread::sleep(std::time::Duration::from_millis(50));
+					}
 					let delay = buffered(&outputs);
 					let length =
 						std::time::Duration::from_secs_f64(chunk.len() as f64 / kokoro_rate);
@@ -264,6 +273,12 @@ impl Playback {
 	}
 }
 
+/// How much synthesized audio may wait for playback before synthesis pauses.
+const MAX_AHEAD: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Longest poi sound decoded; longer files are cut, bounding memory and worker time.
+const MAX_SOUND_SECONDS: usize = 30;
+
 /// A playback device's resampler from Kokoro's rate, sample queue and rate.
 type Output = (LinearResampler, Arc<Mutex<VecDeque<f32>>>, u32);
 
@@ -329,6 +344,10 @@ fn decode(path: &Path) -> anyhow::Result<(Vec<f32>, u32)> {
 				.chunks(channels)
 				.map(|frame| frame.iter().sum::<f32>() / channels as f32),
 		);
+		if mono.len() >= rate as usize * MAX_SOUND_SECONDS {
+			mono.truncate(rate as usize * MAX_SOUND_SECONDS);
+			break;
+		}
 	}
 	ensure!(rate > 0 && !mono.is_empty(), "no audio decoded");
 	Ok((mono, rate))
@@ -482,9 +501,14 @@ impl Voice {
 		let inference = Instant::now();
 		// Kokoro generates one batch per sentence, in order.
 		let mut texts = texts.into_iter();
+		// sherpa calls this from C++ without catching panics; unwinding there aborts the app.
 		let callback = move |chunk: &[f32], _progress: f32| {
-			on_chunk(chunk, &texts.next().unwrap_or_default());
-			true
+			let sentence = texts.next().unwrap_or_default();
+			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_chunk(chunk, &sentence)))
+				.inspect_err(|_| {
+					tracing::error!("speech chunk handler panicked; stopping this utterance")
+				})
+				.is_ok()
 		};
 		let audio = self.tts.generate_with_config("", &config, Some(callback));
 		let inference_ms = inference.elapsed().as_secs_f64() * 1000.;

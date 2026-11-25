@@ -148,7 +148,13 @@ async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
 		if pager.more() {
 			tokio::select! {
 				() = tokio::time::sleep(reading_time(&page).saturating_sub(MIN_INTERVAL)) => {}
-				changed = rx.changed() => if changed.is_err() { return },
+				changed = rx.changed() => {
+					if changed.is_err() {
+						return;
+					}
+					// changed() marks the value seen, so has_changed() below would miss it.
+					pager.update(&rx.borrow_and_update());
+				}
 			}
 		}
 		if rx.has_changed().unwrap_or(false) {

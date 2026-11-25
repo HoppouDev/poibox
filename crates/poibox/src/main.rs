@@ -390,11 +390,17 @@ impl App {
 								let mut continues = false;
 								Box::new(move |sentence: &str, delay, length| {
 									let join = f32::from_bits(chatbox_join.load(Ordering::Relaxed));
+									// Hand-edited configs may hold inf/NaN, which Duration rejects with a panic.
+									let join = if join.is_finite() {
+										join.clamp(0.0, 10.0)
+									} else {
+										3.0
+									};
 									let text = spoken.lock().unwrap().add(
 										sentence,
 										Instant::now() + delay,
 										length,
-										Duration::from_secs_f32(join.max(0.0)),
+										Duration::from_secs_f32(join),
 										continues,
 									);
 									let continues_before = continues;
