@@ -246,9 +246,9 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    these output settings. **Output → Speech synthesis → Voice** selects from
    28 American and British English voices. Bella is the default; your selection
    is saved and can change while listening, from the next sentence on.
-   **Live → Read aloud** speaks pasted text with your selected voice and
-   destination while listening with speech synthesis enabled. It is not sent
-   to the chatbox.
+   **Live → Read aloud** speaks pasted text (or **Paste** from the clipboard)
+   with your selected voice and destination while listening with speech
+   synthesis enabled. It is not sent to the chatbox.
    **Poi sounds → Choose folder…** opens your system's folder picker. When a
    finished sentence is only "poi", poibox plays a random WAV, MP3, Ogg or FLAC
    file from that folder instead of speaking it; the chatbox still shows the

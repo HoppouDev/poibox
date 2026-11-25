@@ -588,6 +588,18 @@ impl App {
 				{
 					speaker.say(&self.read_aloud);
 				}
+				if ui.button("Paste").clicked() {
+					match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+						Ok(text) => {
+							// Continues on a new line after existing text.
+							if !self.read_aloud.is_empty() && !self.read_aloud.ends_with('\n') {
+								self.read_aloud.push('\n');
+							}
+							self.read_aloud.push_str(&text);
+						}
+						Err(error) => self.error = format!("Could not paste: {error}"),
+					}
+				}
 				if ui
 					.add_enabled(!self.read_aloud.is_empty(), egui::Button::new("Clear"))
 					.clicked()
