@@ -252,11 +252,16 @@ async fn send_value(osc: &VRChatOsc, address: &str, value: Value) -> Result<(), 
 
 /// `value` as the OSC argument a declared type tag (`T`/`F`, `i`, `f`, `s`) expects.
 fn typed(value: Value, declared: Option<&str>) -> Result<OscType, String> {
+	// Models often send "false" or "0.5" as text; read it as the declared type wants.
 	let number = |value: &Value| match value {
 		Value::Bool(b) => Some(f32::from(u8::from(*b))),
 		Value::Int(i) => Some(*i as f32),
 		Value::Float(f) => Some(*f),
-		Value::Text(_) => None,
+		Value::Text(text) => match text.trim().to_ascii_lowercase().as_str() {
+			"true" | "on" | "yes" => Some(1.0),
+			"false" | "off" | "no" => Some(0.0),
+			number => number.parse().ok(),
+		},
 	};
 	Ok(match declared {
 		Some("T" | "F") => OscType::Bool(match value {
@@ -281,6 +286,22 @@ fn typed(value: Value, declared: Option<&str>) -> Result<OscType, String> {
 #[test]
 fn coerces_values_to_the_declared_parameter_type() {
 	assert_eq!(typed(Value::Int(1), Some("f")), Ok(OscType::Float(1.0)));
+	assert_eq!(
+		typed(Value::Text("false".into()), Some("T")),
+		Ok(OscType::Bool(false))
+	);
+	assert_eq!(
+		typed(Value::Text(" On ".into()), Some("T")),
+		Ok(OscType::Bool(true))
+	);
+	assert_eq!(
+		typed(Value::Text("0.5".into()), Some("f")),
+		Ok(OscType::Float(0.5))
+	);
+	assert_eq!(
+		typed(Value::Text("2".into()), Some("i")),
+		Ok(OscType::Int(2))
+	);
 	assert_eq!(typed(Value::Float(2.6), Some("i")), Ok(OscType::Int(3)));
 	assert_eq!(typed(Value::Int(0), Some("T")), Ok(OscType::Bool(false)));
 	assert_eq!(typed(Value::Bool(true), Some("F")), Ok(OscType::Bool(true)));
