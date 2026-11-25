@@ -330,7 +330,9 @@ it needs a model that supports tool calls, and local or private network
 addresses are never read. **Avatar and OSC control** lets Jarvis read your
 avatar parameters over OSCQuery and change them, or send other VRChat OSC
 messages, when you ask ("Jarvis, turn on my hat"). Answers are always plain
-sentences: links, citations, lists, markdown and emoji are removed.
+sentences: links, citations, lists, markdown and emoji are removed. It never
+changes VRCFury tracking-control or version parameters, and knows GoGoLoco
+flight ("Jarvis, let me fly" / "Jarvis, land").
 
 ## WayVR panel (Linux)
 
