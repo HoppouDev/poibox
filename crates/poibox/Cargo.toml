@@ -18,6 +18,7 @@ egui-lucide.workspace = true
 egui_extras.workspace = true
 libc.workspace = true
 poibox_fancify.workspace = true
+poibox_jarvis.workspace = true
 poibox_osc.workspace = true
 poibox_setup.workspace = true
 poibox_stt.workspace = true

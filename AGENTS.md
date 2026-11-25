@@ -15,6 +15,7 @@ Each crate has its own notes:
 - [poibox_osc](crates/poibox_osc/AGENTS.md): rate-limited chatbox sender
 - [poibox_vr](crates/poibox_vr/AGENTS.md): SteamVR tracking, dashboard and startup
 - [poibox_fancify](crates/poibox_fancify/AGENTS.md): Unicode font conversion
+- [poibox_jarvis](crates/poibox_jarvis/AGENTS.md): Jarvis assistant on OpenAI-compatible APIs
 - [poibox_setup](crates/poibox_setup/AGENTS.md): downloads models and eSpeak NG
 
 ## Build

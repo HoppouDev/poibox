@@ -54,6 +54,13 @@ pub struct Config {
 	pub output_device: String,
 	/// Folder of "poi" samples played instead of speaking a lone "poi"; empty disables it.
 	pub poi_sound_folder: String,
+	/// Answer sentences starting with "Jarvis" through an OpenAI-compatible chat API.
+	pub jarvis: bool,
+	/// OpenAI-compatible API root, such as OpenRouter's. The key is stored separately.
+	pub jarvis_base_url: String,
+	pub jarvis_model: String,
+	/// OpenRouter's throughput-first routing (`:nitro`).
+	pub jarvis_nitro: bool,
 }
 
 impl Default for Config {
@@ -84,6 +91,10 @@ impl Default for Config {
 			monitor_voice: false,
 			output_device: String::new(),
 			poi_sound_folder: String::new(),
+			jarvis: false,
+			jarvis_base_url: poibox_jarvis::DEFAULT_BASE_URL.into(),
+			jarvis_model: poibox_jarvis::DEFAULT_MODEL.into(),
+			jarvis_nitro: true,
 		}
 	}
 }
@@ -184,6 +195,10 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		monitor_voice: true,
 		output_device: "Playback device".into(),
 		poi_sound_folder: "/poi sounds".into(),
+		jarvis: true,
+		jarvis_base_url: "http://localhost:8080/v1".into(),
+		jarvis_model: "local".into(),
+		jarvis_nitro: false,
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);

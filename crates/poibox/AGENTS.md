@@ -140,6 +140,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   status colour) that open the page controlling them: compute device (warning when
   the selected adapter is missing), recording activation/SteamVR state and
   installation progress. SteamVR panel actions sit on the right.
+- Jarvis (`poibox_jarvis`): the listener's final-text callback sends a question
+  when `jarvis_enabled` and the sentence starts with "Jarvis", with a snapshot
+  of `jarvis_settings` (mirrored by `sync()` from the config and the saved
+  key). Answers go to the session's `Speaker` and, with chatbox output on, to
+  the chatbox as "Jarvis: …"; errors show on the Output page. The Output card
+  fetches the model list off the UI thread for its searchable dropdown.
 - `wayvr.rs` (Linux only): `available()` looks for `wayvrctl` on PATH;
   `inside()` checks WayVR's `WAYVR_DISPLAY_AUTH`. The footer's Open in WayVR
   saves the config, runs `wayvrctl process-launch <POIBOX_LAUNCHER or exe>

@@ -986,6 +986,7 @@ impl App {
 				"Select at least one output to start listening.",
 			);
 		}
+		self.jarvis_card(ui);
 		ui.add_space(12.0);
 		ui.label(RichText::new("FONT PREVIEW").small().color(OVERLAY0));
 		let heard = self.heard.lock().unwrap().clone();
@@ -1048,6 +1049,138 @@ impl App {
 				.small()
 				.weak(),
 			);
+		});
+	}
+
+	/// Fetches the model list from the configured base URL in the background.
+	fn scan_jarvis_models(&mut self, ctx: &egui::Context) {
+		if self.jarvis_scan.is_some() {
+			return;
+		}
+		let (tx, rx) = std::sync::mpsc::channel();
+		self.jarvis_scan = Some(rx);
+		let settings = poibox_jarvis::Settings {
+			base_url: self.config.jarvis_base_url.clone(),
+			key: self.jarvis_key.clone(),
+			..Default::default()
+		};
+		let ctx = ctx.clone();
+		std::thread::spawn(move || {
+			let _ = tx.send(poibox_jarvis::models(&settings).map_err(|e| format!("{e:#}")));
+			ctx.request_repaint();
+		});
+	}
+
+	fn jarvis_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Sparkles, "Jarvis assistant", |ui| {
+			ui.checkbox(
+				&mut self.config.jarvis,
+				"Answer sentences that start with \"Jarvis\"",
+			);
+			ui.label(
+				RichText::new(
+					"Say \"Jarvis, …\". The answer is spoken with your voice output and sent to the chatbox. Works with any OpenAI-compatible API.",
+				)
+				.small()
+				.weak(),
+			);
+			if !self.config.jarvis {
+				return;
+			}
+			ui.add_space(6.0);
+			ui.label("API base URL");
+			let url = ui.add(
+				egui::TextEdit::singleline(&mut self.config.jarvis_base_url)
+					.hint_text(poibox_jarvis::DEFAULT_BASE_URL)
+					.desired_width(f32::INFINITY),
+			);
+			if url.lost_focus() && url.changed() {
+				self.jarvis_models.clear();
+			}
+			ui.label("API key");
+			let key = ui.add(
+				egui::TextEdit::singleline(&mut self.jarvis_key)
+					.password(true)
+					.hint_text("Stored only on this computer")
+					.desired_width(f32::INFINITY),
+			);
+			if key.lost_focus() {
+				self.jarvis_key = self.jarvis_key.trim().to_owned();
+				if let Err(error) = poibox_jarvis::save_key(&self.jarvis_key) {
+					*self.jarvis_status.lock().unwrap() =
+						format!("Could not save the key: {error:#}");
+				}
+			}
+			ui.label("Model");
+			if self.jarvis_models.is_empty() && self.jarvis_scan.is_none() {
+				self.scan_jarvis_models(ui.ctx());
+			}
+			ui.horizontal(|ui| {
+				let width = ui.available_width() - 90.0;
+				egui::ComboBox::from_id_salt("jarvis model")
+					.selected_text(&self.config.jarvis_model)
+					.width(width)
+					.truncate()
+					.show_ui(ui, |ui| {
+						ui.add(
+							egui::TextEdit::singleline(&mut self.jarvis_search)
+								.hint_text("Search models…")
+								.desired_width(f32::INFINITY),
+						)
+						.request_focus();
+						let search = self.jarvis_search.to_lowercase();
+						egui::ScrollArea::vertical()
+							.max_height(320.0)
+							.show(ui, |ui| {
+								for model in self
+									.jarvis_models
+									.iter()
+									.filter(|model| model.id.to_lowercase().contains(&search))
+								{
+									ui.selectable_value(
+										&mut self.config.jarvis_model,
+										model.id.clone(),
+										&model.id,
+									);
+								}
+							});
+						if self.jarvis_scan.is_some() {
+							ui.label("Loading models…");
+						}
+					});
+				if ui
+					.add_enabled(self.jarvis_scan.is_none(), egui::Button::new("Refresh"))
+					.clicked()
+				{
+					self.scan_jarvis_models(ui.ctx());
+				}
+			});
+			if let Some(model) = self
+				.jarvis_models
+				.iter()
+				.find(|model| model.id == self.config.jarvis_model)
+			{
+				let limit = |tokens: Option<u32>| {
+					tokens.map_or("unknown".to_owned(), |t| format!("{t} tokens"))
+				};
+				ui.label(
+					RichText::new(format!(
+						"Context {} · output up to {}",
+						limit(model.context),
+						limit(model.max_output)
+					))
+					.small()
+					.weak(),
+				);
+			}
+			ui.checkbox(
+				&mut self.config.jarvis_nitro,
+				"Nitro routing (OpenRouter: fastest provider)",
+			);
+			let status = self.jarvis_status.lock().unwrap().clone();
+			if !status.is_empty() {
+				ui.label(RichText::new(status).small().color(PEACH));
+			}
 		});
 	}
 

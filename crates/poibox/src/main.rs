@@ -22,6 +22,7 @@ mod wayvr;
 
 use eframe::egui;
 use poibox_fancify::Font;
+use poibox_jarvis as jarvis;
 use poibox_setup::{Installer, Part, Paths, State};
 use poibox_stt::Activity;
 use tracing::level_filters::LevelFilter;
@@ -85,6 +86,17 @@ struct App {
 	awaiting_text: Arc<AtomicUsize>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
+	jarvis: Arc<jarvis::Jarvis>,
+	/// Mirrored from the config and the saved key by `sync()`; snapshot per question.
+	jarvis_settings: Arc<Mutex<jarvis::Settings>>,
+	jarvis_enabled: Arc<AtomicBool>,
+	/// The API key field's text (shown masked).
+	jarvis_key: String,
+	jarvis_models: Vec<jarvis::ModelInfo>,
+	jarvis_scan: Option<mpsc::Receiver<Result<Vec<jarvis::ModelInfo>, String>>>,
+	jarvis_search: String,
+	/// The last Jarvis error, shown on the Output page; empty when fine.
+	jarvis_status: Arc<Mutex<String>>,
 	input_level_db: f32,
 	level_updated: Instant,
 	paths: Paths,
@@ -133,6 +145,14 @@ impl Default for App {
 			awaiting_text: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
+			jarvis: Arc::new(jarvis::Jarvis::new()),
+			jarvis_settings: Arc::default(),
+			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
+			jarvis_key: jarvis::load_key(),
+			jarvis_models: Vec::new(),
+			jarvis_scan: None,
+			jarvis_search: String::new(),
+			jarvis_status: Arc::default(),
 			input_level_db: f32::NEG_INFINITY,
 			level_updated: Instant::now(),
 			config,
@@ -215,6 +235,16 @@ impl App {
 
 	/// Collects initialization results and recording device errors.
 	fn poll(&mut self) {
+		if let Some(result) = self.jarvis_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
+			self.jarvis_scan = None;
+			match result {
+				Ok(models) => {
+					self.jarvis_models = models;
+					self.jarvis_status.lock().unwrap().clear();
+				}
+				Err(error) => *self.jarvis_status.lock().unwrap() = error,
+			}
+		}
 		if let Some(picked) = self.poi_picker.as_ref().and_then(|rx| rx.try_recv().ok()) {
 			self.poi_picker = None;
 			if let Some(folder) = picked {
@@ -304,6 +334,18 @@ impl App {
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
 		let speaker = self.speaker.clone();
+		let (jarvis, jarvis_settings, jarvis_enabled, jarvis_status) = (
+			self.jarvis.clone(),
+			self.jarvis_settings.clone(),
+			self.jarvis_enabled.clone(),
+			self.jarvis_status.clone(),
+		);
+		let (jarvis_speaker, jarvis_chatbox, jarvis_send, jarvis_font) = (
+			speaker.clone(),
+			chatbox.clone(),
+			send_chatbox.clone(),
+			font.clone(),
+		);
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
@@ -443,6 +485,45 @@ impl App {
 								None => playback.say_then(&text, on_sentence),
 							}
 						}
+						if is_final
+							&& jarvis_enabled.load(Ordering::Relaxed)
+							&& let Some(question) = jarvis::question(&text)
+						{
+							let settings = jarvis_settings.lock().unwrap().clone();
+							let (speaker, chatbox, send, font, status, ctx) = (
+								jarvis_speaker.clone(),
+								jarvis_chatbox.clone(),
+								jarvis_send.clone(),
+								jarvis_font.clone(),
+								jarvis_status.clone(),
+								ctx.clone(),
+							);
+							jarvis.ask(
+								settings,
+								question,
+								Box::new(move |answer| {
+									match answer {
+										Ok(answer) => {
+											status.lock().unwrap().clear();
+											if let Some(speaker) = speaker.lock().unwrap().as_ref()
+											{
+												speaker.say(&answer);
+											}
+											if send.load(Ordering::Relaxed) {
+												let font = *font.lock().unwrap();
+												chatbox
+													.set(&font.apply(&format!("Jarvis: {answer}")));
+											}
+										}
+										Err(error) => {
+											tracing::warn!("Jarvis: {error:#}");
+											*status.lock().unwrap() = format!("{error:#}");
+										}
+									}
+									ctx.request_repaint();
+								}),
+							);
+						}
 						*heard.lock().unwrap() = text;
 						ctx.request_repaint();
 					},
@@ -516,6 +597,14 @@ impl App {
 			.lock()
 			.unwrap()
 			.clone_from(&self.config.poi_sound_folder);
+		self.jarvis_enabled.store(self.config.jarvis, relaxed);
+		{
+			let mut settings = self.jarvis_settings.lock().unwrap();
+			settings.base_url.clone_from(&self.config.jarvis_base_url);
+			settings.model.clone_from(&self.config.jarvis_model);
+			settings.nitro = self.config.jarvis_nitro;
+			settings.key.clone_from(&self.jarvis_key);
+		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {
 			speaker.set_voice(&self.config.tts_voice);
 		}
