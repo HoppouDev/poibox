@@ -350,6 +350,7 @@ impl App {
 			font.clone(),
 		);
 		let (heard, ctx) = (self.heard.clone(), ctx.clone());
+		let jarvis_heard = heard.clone();
 		let (hand, hand_to_talk) = (self.hand.clone(), self.hand_to_talk.clone());
 		let (device, model_dir) = (self.device().to_owned(), self.paths.speech());
 		let input_gain_db = self.config.input_gain_db;
@@ -493,6 +494,7 @@ impl App {
 							&& let Some(question) = jarvis::question(&text)
 						{
 							let settings = jarvis_settings.lock().unwrap().clone();
+							let heard = jarvis_heard.clone();
 							let (speaker, chatbox, send, font, status, ctx) = (
 								jarvis_speaker.clone(),
 								jarvis_chatbox.clone(),
@@ -508,6 +510,8 @@ impl App {
 									match answer {
 										Ok(answer) => {
 											status.lock().unwrap().clear();
+											// The preview shows the reply too, not only the question.
+											*heard.lock().unwrap() = format!("Jarvis: {answer}");
 											if let Some(speaker) = speaker.lock().unwrap().as_ref()
 											{
 												speaker.say(&answer);
@@ -521,6 +525,8 @@ impl App {
 										Err(error) => {
 											tracing::warn!("Jarvis: {error:#}");
 											*status.lock().unwrap() = format!("{error:#}");
+											*heard.lock().unwrap() =
+												format!("Jarvis couldn't answer: {error:#}");
 										}
 									}
 									ctx.request_repaint();

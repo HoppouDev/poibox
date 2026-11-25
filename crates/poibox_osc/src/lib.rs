@@ -179,11 +179,24 @@ async fn handle_requests(osc: &VRChatOsc, mut rx: mpsc::UnboundedReceiver<Reques
 }
 
 async fn fetch_node(osc: &VRChatOsc, path: &str) -> Result<OscNode, String> {
-	match osc.get_parameter(path, CLIENT).await.into_iter().next() {
-		Some((_, Ok(node))) => Ok(node),
-		Some((_, Err(error))) => Err(format!("VRChat has no OSCQuery node at {path}: {error}")),
-		None => Err("VRChat was not found on the network".to_owned()),
+	// The fetch is a bare HTTP request; a stalled VRChat must not hang every later request.
+	let results = tokio::time::timeout(Duration::from_secs(5), osc.get_parameter(path, CLIENT))
+		.await
+		.map_err(|_| "VRChat did not answer over OSCQuery in time".to_owned())?;
+	// Stale services from earlier VRChat sessions fail fast; any live one wins.
+	let mut first_error = None;
+	for (_, result) in results {
+		match result {
+			Ok(node) => return Ok(node),
+			Err(error) => {
+				first_error.get_or_insert(error);
+			}
+		}
 	}
+	Err(first_error.map_or_else(
+		|| "VRChat was not found on the network".to_owned(),
+		|error| format!("VRChat has no OSCQuery node at {path}: {error}"),
+	))
 }
 
 /// `path type = value` for every endpoint under `node`, sorted by path.

@@ -25,7 +25,9 @@ Rate-limited sender for the VRChat chatbox over OSC.
   sorted, capped at 200 lines. `send` reads an avatar parameter's declared type
   tag first (`T`/`F`, `i`, `f`) and converts the value (`typed`); other
   addresses use the value as given. `lists_avatar_parameters` (ignored) only
-  reads from a running VRChat.
+  reads from a running VRChat. OSCQuery reads time out after 5 s (the fetch is
+  bare HTTP), and the first successful service wins: stale services from
+  earlier VRChat sessions fail fast and must not hide the live one.
 - `set_typing(bool)` is a second latest-wins channel sending
   `/chatbox/typing [bool]` on its own task (joined with the text task), so the
   text rate limit never delays it. Like text, a state that reached no client is
