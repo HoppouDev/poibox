@@ -328,6 +328,8 @@ OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
 Jarvis look up current information, only when a question needs it;
 OpenRouter charges a small fee per search.
 Jarvis can always check the date and time: yours, UTC, or at any UTC offset.
+"Jarvis, inflate" and "Jarvis, deflate" make your avatar 1 m taller or
+shorter, within the world's size limits; they work instantly, with no API key.
 **Read web pages** lets Jarvis open a public page when it needs the full text;
 it needs a model that supports tool calls, and local or private network
 addresses are never read. **Avatar and OSC control** lets Jarvis read your
