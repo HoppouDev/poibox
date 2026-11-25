@@ -267,9 +267,11 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    instead of showing the whole text at once; interim text is not sent. Your
    next utterance is added too if it starts while the previous one is still
    playing, or within **Join pause** (3 seconds by default) after it ends;
-   otherwise the chatbox starts over. Text past the chatbox limit keeps its
-   newest part. VRChat accepts one message every 1.5 seconds, so two short
-   sentences may appear together.
+   otherwise the chatbox starts over, and a sentence that would overflow it
+   starts a new page. VRChat accepts one message every 1.5 seconds, so two
+   short sentences may appear together.
+   Text longer than one chatbox (144 characters) scrolls: poibox shows it page
+   by page, each for about as long as it takes to read.
    **Chatbox font** offers Magic, **Default (no formatting)** and **Look-alike**.
    Look-alike replaces 35 upper/lowercase letters with matching Unicode
    alternatives, preserving capitalization and leaving other letters unchanged.

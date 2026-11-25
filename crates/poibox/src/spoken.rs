@@ -23,14 +23,16 @@ impl Spoken {
 		continues: bool,
 	) -> String {
 		let joins = continues || self.ends.is_some_and(|end| start <= end + join_within);
-		if !joins {
-			self.text.clear();
-		} else if !self.text.is_empty() {
-			self.text.push(' ');
-		}
-		self.text.push_str(sentence);
-		// Older text could never be shown again; keep the string bounded.
-		self.text = poibox_osc::fit(&self.text);
+		let joined = format!("{} {sentence}", self.text);
+		// A sentence that overflows the page starts a new one; the sender pages long sentences.
+		self.text = if joins
+			&& !self.text.is_empty()
+			&& joined.encode_utf16().count() <= poibox_osc::MAX_CHARS
+		{
+			joined
+		} else {
+			sentence.to_owned()
+		};
 		let end = start + length;
 		self.ends = Some(self.ends.filter(|_| joins).map_or(end, |old| old.max(end)));
 		self.text.clone()
@@ -69,12 +71,11 @@ fn joins_overlapping_or_close_utterances_and_replaces_after_a_gap() {
 }
 
 #[test]
-fn keeps_only_text_the_chatbox_can_show() {
+fn starts_a_new_page_when_a_sentence_would_overflow() {
 	let (now, second) = (Instant::now(), Duration::from_secs(1));
 	let mut spoken = Spoken::default();
-	let sentence = "x".repeat(200);
-	spoken.add(&sentence, now, second, second, false);
-	let text = spoken.add("end.", now, second, second, true);
-	assert_eq!(text.len(), poibox_osc::MAX_CHARS);
-	assert!(text.ends_with(" end."));
+	let long = "x".repeat(140);
+	assert_eq!(spoken.add(&long, now, second, second, false), long);
+	assert_eq!(spoken.add("end.", now, second, second, true), "end.");
+	assert_eq!(spoken.add("more.", now, second, second, true), "end. more.");
 }

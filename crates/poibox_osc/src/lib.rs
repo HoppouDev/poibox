@@ -50,7 +50,7 @@ impl Chatbox {
 	/// Queues new text. Unchanged text is not resent, so once speech stops the
 	/// chatbox hides after VRChat's normal message timeout.
 	pub fn set(&self, text: &str) {
-		let text = fit(text);
+		let text = text.to_owned();
 		self.tx.send_if_modified(|current| {
 			let changed = *current != text;
 			if changed {
@@ -101,18 +101,32 @@ async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
 	}
 }
 
+/// How long a page stays up before the next: about reading speed, never below the rate limit.
+fn reading_time(page: &str) -> Duration {
+	MIN_INTERVAL.max(Duration::from_millis(60) * page.encode_utf16().count() as u32)
+}
+
 async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
 	// Resends of text that reached no client, so a sentence spoken before
 	// discovery finishes isn't lost, without stale text appearing much later.
 	let mut retries = 0;
+	let mut pager = Pager::default();
 	// Ends when the `Chatbox` is dropped.
-	while rx.changed().await.is_ok() {
-		let text = rx.borrow_and_update().clone();
+	loop {
+		if !pager.more() {
+			if rx.changed().await.is_err() {
+				return;
+			}
+			pager.update(&rx.borrow_and_update());
+		}
+		let Some(page) = pager.next_page() else {
+			continue;
+		};
 		let message = OscMessage {
 			addr: "/chatbox/input".into(),
 			// Send immediately, without the notification sound.
 			args: vec![
-				OscType::String(text),
+				OscType::String(page.clone()),
 				OscType::Bool(true),
 				OscType::Bool(false),
 			],
@@ -124,14 +138,142 @@ async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
 			Ok(0) if retries < 5 => {
 				tracing::debug!("no VRChat client found yet");
 				retries += 1;
-				rx.mark_changed();
+				pager.retry();
 			}
-			Ok(0) => retries = 0,
 			Ok(_) => retries = 0,
 			Err(e) => tracing::warn!("chatbox send failed: {e}"),
 		}
 		tokio::time::sleep(MIN_INTERVAL).await;
+		// Later pages wait until this one could be read, unless new text arrives first.
+		if pager.more() {
+			tokio::select! {
+				() = tokio::time::sleep(reading_time(&page).saturating_sub(MIN_INTERVAL)) => {}
+				changed = rx.changed() => if changed.is_err() { return },
+			}
+		}
+		if rx.has_changed().unwrap_or(false) {
+			pager.update(&rx.borrow_and_update());
+		}
 	}
+}
+
+/// Splits text into chatbox-sized pages at spaces, keeping explicit line breaks.
+pub fn pages(text: &str) -> Vec<String> {
+	let text = text.replace("\r\n", "\n").replace('\r', "\n");
+	let fits = |page: &str| {
+		page.encode_utf16().count() <= MAX_CHARS && page.matches('\n').count() < MAX_LINES
+	};
+	let mut pages = Vec::new();
+	let mut page = String::new();
+	for word in text.split(' ').filter(|word| !word.is_empty()) {
+		let joined = if page.is_empty() {
+			word.to_owned()
+		} else {
+			format!("{page} {word}")
+		};
+		if fits(&joined) {
+			page = joined;
+			continue;
+		}
+		if !page.is_empty() {
+			pages.push(std::mem::take(&mut page));
+		}
+		// A word too long for one page is split wherever the limits fall.
+		for c in word.chars() {
+			let mut grown = page.clone();
+			grown.push(c);
+			if !fits(&grown) {
+				pages.push(std::mem::take(&mut page));
+			}
+			page.push(c);
+		}
+	}
+	if !page.is_empty() {
+		pages.push(page);
+	}
+	pages
+}
+
+/// Which page of the current text goes out next. Text that extends the previous
+/// text continues where paging was; anything else starts over.
+#[derive(Default)]
+struct Pager {
+	text: String,
+	pages: Vec<String>,
+	next: usize,
+	sent: Option<String>,
+}
+
+impl Pager {
+	fn update(&mut self, text: &str) {
+		let extends = !self.text.is_empty() && text.starts_with(&self.text);
+		self.pages = pages(text);
+		if !extends {
+			self.next = 0;
+		} else if self.next > 0 && self.pages.get(self.next - 1) != self.sent.as_ref() {
+			// The page last shown grew; show it again with its new words.
+			self.next -= 1;
+		}
+		self.next = self.next.min(self.pages.len());
+		text.clone_into(&mut self.text);
+	}
+
+	fn more(&self) -> bool {
+		self.next < self.pages.len()
+	}
+
+	fn next_page(&mut self) -> Option<String> {
+		let page = self.pages.get(self.next)?.clone();
+		self.next += 1;
+		self.sent = Some(page.clone());
+		Some(page)
+	}
+
+	/// The last page reached no client; send it again.
+	fn retry(&mut self) {
+		self.next = self.next.saturating_sub(1);
+	}
+}
+
+#[test]
+fn pages_cover_every_word_within_limits() {
+	let text = (1..=60)
+		.map(|i| format!("word{i}"))
+		.collect::<Vec<_>>()
+		.join(" ");
+	let split = pages(&text);
+	assert!(split.len() > 1);
+	assert!(split.iter().all(|p| p.encode_utf16().count() <= MAX_CHARS));
+	assert_eq!(split.join(" "), text);
+	assert_eq!(pages("short"), ["short"]);
+	let long = "x".repeat(300);
+	assert_eq!(pages(&long).concat(), long);
+	assert!(pages(&long).iter().all(|p| p.len() <= MAX_CHARS));
+	let lines = (0..12)
+		.map(|i| i.to_string())
+		.collect::<Vec<_>>()
+		.join("\n");
+	let paged = pages(&lines);
+	assert_eq!(paged.len(), 2);
+	assert!(paged.iter().all(|p| p.lines().count() <= MAX_LINES));
+}
+
+#[test]
+fn pager_continues_extended_text_and_restarts_new_text() {
+	let mut pager = Pager::default();
+	let first = "a ".repeat(100);
+	pager.update(&first);
+	let shown = [pager.next_page().unwrap(), pager.next_page().unwrap()];
+	assert!(!pager.more());
+	// More words: the partly filled last page is shown again, grown.
+	let longer = first.clone() + "b c";
+	pager.update(&longer);
+	assert_eq!(pager.next_page().unwrap(), shown[1].clone() + " b c");
+	assert!(!pager.more());
+	pager.update("different");
+	assert_eq!(pager.next_page().unwrap(), "different");
+	pager.retry();
+	assert_eq!(pager.next_page().unwrap(), "different");
 }
 
 /// Keeps the newest text within the character and explicit-line limits.

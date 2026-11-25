@@ -4,10 +4,14 @@ Rate-limited sender for the VRChat chatbox over OSC.
 
 - `Chatbox::new()` runs a current-thread tokio runtime on its own thread.
   VRChat is found with OSCQuery/mDNS via `vrchat_osc`.
-- `set(text)` is latest-wins (`tokio::sync::watch`) and ignores repeats; the
-  text is cut to its last `MAX_CHARS` (144) UTF-16 units and `MAX_LINES` (9)
-  explicit lines by public `fit()`, also used by the preview. CRLF/CR normalize
-  to LF, and supplementary Unicode characters are never split.
+- `set(text)` is latest-wins (`tokio::sync::watch`) and ignores repeats. Long
+  text is paged: public `pages()` splits at spaces into pages within
+  `MAX_CHARS` (144) UTF-16 units and `MAX_LINES` (9) lines, splitting only
+  words longer than a page. Each page stays up `reading_time()` (60 ms per
+  unit, at least `MIN_INTERVAL`) unless new text arrives. `Pager` continues text
+  that extends the previous text (re-sending a page that grew) and restarts
+  otherwise. CRLF/CR normalize to LF; supplementary characters are never split.
+  `fit()` (newest tail) remains for the preview.
 - Sends `/chatbox/input [text, true, false]` (send now, no notification
   sound) at most every `MIN_INTERVAL` (1.5 s). VRChat documents no exact
   limit.
