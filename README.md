@@ -319,7 +319,8 @@ With [WayVR](https://wayvr.org) running, the footer shows **Open in WayVR**.
 It saves your settings, reopens poibox as a floating WayVR panel and closes
 the desktop window, so only one copy uses your microphone. WayVR also lists
 installed poibox in its app launcher. Inside WayVR the footer shows **WayVR
-panel**.
+panel**. The panel's close button only hides poibox, which keeps listening and
+stays in WayVR's window list; use **Quit poibox** in the footer to exit.
 
 ## Optional GPU acceleration
 

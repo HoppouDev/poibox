@@ -586,6 +586,17 @@ impl eframe::App for App {
 		if self.quit_requested {
 			ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
 		}
+		// WayVR's close button would end the panel; keep it in WayVR's window list instead.
+		#[cfg(target_os = "linux")]
+		if wayvr::inside()
+			&& !self.quit_requested
+			&& ui.input(|input| input.viewport().close_requested())
+		{
+			ui.ctx()
+				.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+			ui.ctx()
+				.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+		}
 		if self.hand.panel().visible() {
 			ui.ctx()
 				.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);

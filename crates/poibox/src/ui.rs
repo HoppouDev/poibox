@@ -148,6 +148,13 @@ impl App {
 			ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 				#[cfg(target_os = "linux")]
 				if crate::wayvr::inside() {
+					if ui
+						.small_button("Quit poibox")
+						.on_hover_text("The panel's close button only hides poibox")
+						.clicked()
+					{
+						self.quit_requested = true;
+					}
 					chip(ui, Lucide::Glasses, "WayVR panel", GREEN);
 				} else if crate::wayvr::available()
 					&& ui

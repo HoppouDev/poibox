@@ -145,7 +145,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   saves the config, runs `wayvrctl process-launch <POIBOX_LAUNCHER or exe>
   920x780 floating --name poibox` and closes this window on success.
   `wayvrctl` exits 0 even when launching fails; only a printed process handle
-  (`{"user":…}`) counts as success.
+  (`{"user":…}`) counts as success. Inside WayVR a close request is cancelled
+  and turned into a minimize, so the panel persists; the footer's Quit poibox
+  sets `quit_requested`, which is not intercepted.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the
