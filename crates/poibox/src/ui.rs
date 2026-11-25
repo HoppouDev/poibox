@@ -236,8 +236,9 @@ impl App {
 		];
 		const HEIGHT: f32 = TAB_HEIGHT;
 		const ROUND: f32 = 10.0;
-		// Below ROUND·(1 − 1/√2) ≈ 2.9 the hover fill would reach a neighbour's curve.
-		const HOVER_INSET: f32 = 5.0;
+		// Matches the primary button's size. Below ROUND·(1 − 1/√2) ≈ 2.9 the hover
+		// fill would reach a neighbour's curve.
+		const HOVER_INSET: f32 = BUTTON_GAP;
 		let (strip, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
 		// Leave room for the selected tab's outward curves at both ends.
 		let width = ((strip.width() - 2.0 * ROUND) / PAGES.len() as f32).min(168.0);
