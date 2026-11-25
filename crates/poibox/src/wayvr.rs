@@ -34,7 +34,9 @@ pub fn launch() -> anyhow::Result<()> {
 			crate::WINDOW_SIZE[0],
 			crate::WINDOW_SIZE[1]
 		))
-		.args(["floating", "--name", "poibox"])
+		.arg("floating")
+		.arg(icon()?)
+		.args(["--name", "poibox"])
 		.output()
 		.context("Could not run wayvrctl")?;
 	// wayvrctl exits 0 even when the launch fails; success prints the new process handle.
@@ -44,6 +46,20 @@ pub fn launch() -> anyhow::Result<()> {
 		String::from_utf8_lossy(&output.stderr).trim()
 	);
 	Ok(())
+}
+
+/// The app icon at a lasting path: an AppImage's own files vanish once the launching
+/// copy exits, and WayVR keeps showing the icon for the panel's lifetime.
+fn icon() -> anyhow::Result<std::path::PathBuf> {
+	const SVG: &[u8] = include_bytes!("../../../packaging/linux/io.github.HoppouDev.poibox.svg");
+	let path = poibox_setup::data_dir()
+		.context("No data folder available")?
+		.join("poibox.svg");
+	if std::fs::read(&path).ok().as_deref() != Some(SVG) {
+		std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+		std::fs::write(&path, SVG)?;
+	}
+	Ok(path)
 }
 
 /// Helper mode: print the clipboard of the display in `WAYLAND_DISPLAY`, then exit.
