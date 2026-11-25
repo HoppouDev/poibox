@@ -143,7 +143,7 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - `wayvr.rs` (Linux only): `available()` looks for `wayvrctl` on PATH;
   `inside()` checks WayVR's `WAYVR_DISPLAY_AUTH`. The footer's Open in WayVR
   saves the config, runs `wayvrctl process-launch <POIBOX_LAUNCHER or exe>
-  920x780 floating --name poibox` and closes this window on success.
+  WINDOW_SIZE floating --name poibox` and closes this window on success.
   `wayvrctl` exits 0 even when launching fails; only a printed process handle
   (`{"user":…}`) counts as success. Inside WayVR a close request is cancelled
   and turned into a minimize, so the panel persists; the footer's Quit poibox

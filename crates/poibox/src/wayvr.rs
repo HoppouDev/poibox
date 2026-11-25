@@ -29,7 +29,12 @@ pub fn launch() -> anyhow::Result<()> {
 	let output = std::process::Command::new("wayvrctl")
 		.arg("process-launch")
 		.arg(&launcher)
-		.args(["920x780", "floating", "--name", "poibox"])
+		.arg(format!(
+			"{}x{}",
+			crate::WINDOW_SIZE[0],
+			crate::WINDOW_SIZE[1]
+		))
+		.args(["floating", "--name", "poibox"])
 		.output()
 		.context("Could not run wayvrctl")?;
 	// wayvrctl exits 0 even when the launch fails; success prints the new process handle.

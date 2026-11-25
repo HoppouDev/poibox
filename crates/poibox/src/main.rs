@@ -30,6 +30,10 @@ use tracing_subscriber::prelude::*;
 
 use config::Config;
 
+/// Default window size, also used for the WayVR panel. Wide enough for the header
+/// tabs to show both icons and labels beside the logo and primary button.
+const WINDOW_SIZE: [f32; 2] = [1000.0, 780.0];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
 	Live,
@@ -658,7 +662,7 @@ fn main() -> eframe::Result {
 
 	let options = eframe::NativeOptions {
 		viewport: egui::ViewportBuilder::default()
-			.with_inner_size([920.0, 780.0])
+			.with_inner_size(WINDOW_SIZE)
 			.with_min_inner_size([400.0, 540.0]),
 		..Default::default()
 	};
