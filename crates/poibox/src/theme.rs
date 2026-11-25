@@ -10,6 +10,7 @@ pub const GREEN: Color32 = Color32::from_rgb(0xa6, 0xe3, 0xa1);
 pub const RED: Color32 = Color32::from_rgb(0xf3, 0x8b, 0xa8);
 pub const PEACH: Color32 = Color32::from_rgb(0xfa, 0xb3, 0x87);
 pub const TEXT: Color32 = Color32::from_rgb(0xcd, 0xd6, 0xf4);
+pub const SUBTEXT: Color32 = Color32::from_rgb(0xa6, 0xad, 0xc8);
 pub const OVERLAY0: Color32 = Color32::from_rgb(0x6c, 0x70, 0x86);
 /// Text on accent-filled buttons.
 pub const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1b);

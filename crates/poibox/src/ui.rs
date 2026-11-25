@@ -7,12 +7,21 @@ use poibox_setup::{Part, State};
 use poibox_stt::Activity;
 
 use super::{App, Page, inference, preview};
-use crate::theme::{BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SURFACE0, TEXT};
+use crate::theme::{
+	BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SUBTEXT, SURFACE0, TEXT,
+};
 
 impl App {
 	pub(super) fn render(&mut self, ui: &mut egui::Ui) {
 		egui::Panel::top("navigation")
-			.frame(egui::Frame::new().fill(MANTLE).inner_margin(18))
+			// No separator or bottom margin: the selected tab joins the page below.
+			.show_separator_line(false)
+			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin {
+				left: 18,
+				right: 18,
+				top: 16,
+				bottom: 0,
+			}))
 			.show(ui, |ui| self.navigation(ui));
 		egui::Panel::bottom("session footer")
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(12))
@@ -126,31 +135,125 @@ impl App {
 			ui.add_space(6.0);
 			self.power_button(ui);
 		}
-		ui.add_space(12.0);
-		ui.spacing_mut().button_padding.x = 6.0;
-		let width = ((ui.available_width() - 40.0) / 5.0).max(82.0);
-		ui.horizontal_wrapped(|ui| {
-			for (page, label) in [
-				(Page::Live, "Live"),
-				(Page::Recording, "Recording"),
-				(Page::Output, "Output"),
-				(Page::Compute, "Compute"),
-				(Page::Downloads, "Downloads"),
-			] {
-				let selected = self.page == page;
-				let button =
-					egui::Button::new(RichText::new(label).size(14.0).color(if selected {
-						CRUST
-					} else {
-						TEXT
-					}))
-					.fill(if selected { MAUVE } else { SURFACE0 })
-					.corner_radius(7);
-				if ui.add_sized([width, 32.0], button).clicked() {
-					self.navigate(page);
+		ui.add_space(14.0);
+		self.tabs(ui);
+	}
+
+	/// Page tabs; the selected one shares the page's fill and flows into it.
+	fn tabs(&mut self, ui: &mut egui::Ui) {
+		const PAGES: [(Page, Lucide, &str); 5] = [
+			(Page::Live, Lucide::Activity, "Live"),
+			(Page::Recording, Lucide::Mic, "Recording"),
+			(Page::Output, Lucide::MessageSquareText, "Output"),
+			(Page::Compute, Lucide::Cpu, "Compute"),
+			(Page::Downloads, Lucide::Download, "Downloads"),
+		];
+		const HEIGHT: f32 = 38.0;
+		const ROUND: f32 = 10.0;
+		let (strip, _) = ui.allocate_exact_size(
+			egui::vec2(ui.available_width(), HEIGHT),
+			egui::Sense::hover(),
+		);
+		// Leave room for the selected tab's outward curves at both ends.
+		let width = ((strip.width() - 2.0 * ROUND) / PAGES.len() as f32).min(168.0);
+		let compact = width < 112.0;
+		let painter = ui.painter_at(strip.expand2(egui::vec2(ROUND, 0.0)));
+		let tab_rect = |index: usize| {
+			egui::Rect::from_min_size(
+				strip.min + egui::vec2(ROUND + index as f32 * width, 0.0),
+				egui::vec2(width, HEIGHT),
+			)
+		};
+		let mut hovered = None;
+		for (index, (page, icon, label)) in PAGES.into_iter().enumerate() {
+			let rect = tab_rect(index);
+			let selected = self.page == page;
+			let mut response = ui
+				.interact(
+					rect,
+					ui.scope_id().with(("tab", index)),
+					egui::Sense::click(),
+				)
+				.on_hover_cursor(egui::CursorIcon::PointingHand);
+			response
+				.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
+			if compact {
+				response = response.on_hover_text(label);
+			}
+			if response.hovered() && !selected {
+				hovered = Some(index);
+				painter.rect_filled(rect.shrink2(egui::vec2(4.0, 5.0)), 7.0, SURFACE0);
+			}
+			if selected {
+				let bottom = rect.bottom();
+				painter.rect_filled(
+					rect,
+					egui::CornerRadius {
+						nw: ROUND as u8,
+						ne: ROUND as u8,
+						sw: 0,
+						se: 0,
+					},
+					BASE,
+				);
+				// Inverted corners: fill a square beside the tab, then carve it with the strip colour.
+				for (corner, centre) in [
+					(rect.left() - ROUND, rect.left() - ROUND),
+					(rect.right(), rect.right() + ROUND),
+				] {
+					painter.rect_filled(
+						egui::Rect::from_min_size(
+							egui::pos2(corner, bottom - ROUND),
+							egui::vec2(ROUND, ROUND),
+						),
+						0.0,
+						BASE,
+					);
+					painter.circle_filled(egui::pos2(centre, bottom - ROUND), ROUND, MANTLE);
 				}
 			}
-		});
+			let color = if selected { TEXT } else { SUBTEXT };
+			let icon_size = 16.0;
+			let galley = (!compact).then(|| {
+				ui.painter().layout_no_wrap(
+					label.to_owned(),
+					egui::FontId::proportional(14.0),
+					color,
+				)
+			});
+			let content = icon_size + galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x);
+			let mut x = rect.center().x - content / 2.0;
+			icon.size(icon_size)
+				.color(if selected { MAUVE } else { color })
+				.image()
+				.paint_at(
+					ui,
+					egui::Rect::from_center_size(
+						egui::pos2(x + icon_size / 2.0, rect.center().y),
+						egui::vec2(icon_size, icon_size),
+					),
+				);
+			x += icon_size + 8.0;
+			if let Some(galley) = galley {
+				let y = rect.center().y - galley.size().y / 2.0;
+				painter.galley(egui::pos2(x, y), galley, color);
+			}
+			if response.clicked() {
+				self.navigate(page);
+			}
+		}
+		// Dividers only between two plain tabs.
+		let plain = |index: usize| PAGES[index].0 != self.page && hovered != Some(index);
+		for index in 1..PAGES.len() {
+			if plain(index - 1) && plain(index) {
+				let x = tab_rect(index).left();
+				painter.vline(
+					x,
+					strip.center().y - 9.0..=strip.center().y + 9.0,
+					egui::Stroke::new(1.0, SURFACE0),
+				);
+			}
+		}
 	}
 
 	fn power_button(&mut self, ui: &mut egui::Ui) {
@@ -1159,7 +1262,8 @@ fn card(ui: &mut egui::Ui, icon: Lucide, title: &str, add: impl FnOnce(&mut egui
 				ui.label(RichText::new(title).strong().size(16.0));
 			});
 			ui.add_space(8.0);
-			add(ui);
+			// Columns justify their layout, which would also justify wrapped text.
+			ui.with_layout(egui::Layout::top_down(egui::Align::Min), add);
 		});
 	ui.add_space(12.0);
 }

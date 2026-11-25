@@ -113,6 +113,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   Input/download tracks share a 6-point rounded outline with a clipped fill:
   the moving edge stays flat and zero draws no colored cap. No animations or
   additional meter polling threads are used. Footer/navigation stay fixed.
+- Page tabs are painted in `tabs()`: the selected tab is filled with the page's
+  `BASE`, with top corners rounded and inverted bottom corners (a `BASE` square
+  carved by a `MANTLE` circle), so it joins the page. The navigation panel has
+  no separator line or bottom margin for that join. Below 112 px per tab only
+  icons show, with hover labels. `card()` lays content out top-down because
+  `columns` justify their layout, which also justified wrapped text.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the
