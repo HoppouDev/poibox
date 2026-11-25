@@ -590,12 +590,13 @@ impl App {
 				}
 				if ui.button("Paste").clicked() {
 					#[cfg(target_os = "linux")]
-					let pasted = if crate::wayvr::inside() {
-						crate::wayvr::desktop_clipboard()
-					} else {
-						arboard::Clipboard::new()
-							.and_then(|mut clipboard| clipboard.get_text())
-							.map_err(Into::into)
+					let own = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
+					// Inside WayVR this is WayVR's own clipboard (text copied in VR); when it
+					// holds nothing, use the desktop's.
+					let pasted = match own {
+						Ok(text) if !text.is_empty() || !crate::wayvr::inside() => Ok(text),
+						_ if crate::wayvr::inside() => crate::wayvr::desktop_clipboard(),
+						own => own.map_err(Into::into),
 					};
 					#[cfg(not(target_os = "linux"))]
 					let pasted = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
