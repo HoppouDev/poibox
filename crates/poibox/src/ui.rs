@@ -45,8 +45,9 @@ fn brand(ui: &mut egui::Ui, compact: bool) {
 	}
 }
 
-/// Height of the header row: page tabs and the primary action.
-const TAB_HEIGHT: f32 = 38.0;
+/// Height of the header row: page tabs and the primary action. The header has no
+/// vertical margin, so the logo, tab labels and button all centre on one line.
+const TAB_HEIGHT: f32 = BUTTON_HEIGHT + 2.0 * BUTTON_GAP;
 /// Height of the primary action button.
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The longest primary action label, which sets the button's width.
@@ -62,7 +63,7 @@ impl App {
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin {
 				left: 18,
 				right: BUTTON_GAP as i8,
-				top: 10,
+				top: 0,
 				bottom: 0,
 			}))
 			.show(ui, |ui| self.navigation(ui));
@@ -218,11 +219,8 @@ impl App {
 			self.tabs(ui, ui.available_width() - button - 12.0);
 			let (row, _) =
 				ui.allocate_exact_size(egui::vec2(button, TAB_HEIGHT), egui::Sense::hover());
-			// Equal gaps above, below and right: it rises into the header's top margin.
-			let rect = egui::Rect::from_min_max(
-				egui::pos2(row.left(), row.bottom() - BUTTON_GAP - BUTTON_HEIGHT),
-				egui::pos2(row.right(), row.bottom() - BUTTON_GAP),
-			);
+			// Equal gaps above, below and right.
+			let rect = row.shrink2(egui::vec2(0.0, BUTTON_GAP));
 			self.power_button(ui, rect, compact);
 		});
 	}
