@@ -46,6 +46,62 @@ pub fn launch() -> anyhow::Result<()> {
 	Ok(())
 }
 
+/// Helper mode: print the clipboard of the display in `WAYLAND_DISPLAY`, then exit.
+pub const PRINT_CLIPBOARD: &str = "--print-clipboard";
+
+pub fn print_clipboard() -> anyhow::Result<()> {
+	use std::io::Write;
+	let text = arboard::Clipboard::new()?.get_text()?;
+	std::io::stdout().write_all(text.as_bytes())?;
+	Ok(())
+}
+
+/// The desktop clipboard's text. WayVR runs apps on its own nested display, which
+/// cannot see it, so a helper copy of poibox reads it on WayVR's parent display.
+pub fn desktop_clipboard() -> anyhow::Result<String> {
+	let runtime = std::path::PathBuf::from(
+		std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?,
+	);
+	let pid = std::fs::read_to_string(runtime.join("wayvr.pid")).context("WayVR is not running")?;
+	let environment = std::fs::read(format!("/proc/{}/environ", pid.trim()))
+		.context("Could not read WayVR's environment")?;
+	let desktop = desktop_display(&environment).context("WayVR has no parent Wayland display")?;
+	let launcher = std::env::var_os("POIBOX_LAUNCHER")
+		.map(std::path::PathBuf::from)
+		.map(Ok)
+		.unwrap_or_else(std::env::current_exe)?;
+	let output = std::process::Command::new(launcher)
+		.arg(PRINT_CLIPBOARD)
+		.env("WAYLAND_DISPLAY", desktop)
+		.output()
+		.context("Could not start the clipboard helper")?;
+	ensure!(
+		output.status.success(),
+		"{}",
+		String::from_utf8_lossy(&output.stderr).trim()
+	);
+	Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `WAYLAND_DISPLAY` from a NUL-separated environment block.
+fn desktop_display(environment: &[u8]) -> Option<String> {
+	environment
+		.split(|&byte| byte == 0)
+		.find_map(|entry| entry.strip_prefix(b"WAYLAND_DISPLAY="))
+		.filter(|value| !value.is_empty())
+		.map(|value| String::from_utf8_lossy(value).into_owned())
+}
+
+#[test]
+fn finds_the_wayland_display_in_an_environment_block() {
+	assert_eq!(
+		desktop_display(b"HOME=/h\0WAYLAND_DISPLAY=wayland-1\0DISPLAY=:0\0"),
+		Some("wayland-1".into())
+	);
+	assert_eq!(desktop_display(b"WAYLAND_DISPLAY=\0"), None);
+	assert_eq!(desktop_display(b"DISPLAY=:0"), None);
+}
+
 fn launched(stdout: &str) -> bool {
 	stdout.trim_start().starts_with("{\"user\"")
 }

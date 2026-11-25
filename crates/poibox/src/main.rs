@@ -617,6 +617,10 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+	#[cfg(target_os = "linux")]
+	if std::env::args_os().any(|argument| argument == wayvr::PRINT_CLIPBOARD) {
+		return wayvr::print_clipboard().map_err(|error| eframe::Error::AppCreation(error.into()));
+	}
 	tracing_subscriber::registry()
 		.with(tracing_subscriber::fmt::layer().compact().without_time())
 		.with(diagnostics::writer().map(|writer| {

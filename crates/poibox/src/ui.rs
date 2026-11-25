@@ -589,7 +589,17 @@ impl App {
 					speaker.say(&self.read_aloud);
 				}
 				if ui.button("Paste").clicked() {
-					match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()) {
+					#[cfg(target_os = "linux")]
+					let pasted = if crate::wayvr::inside() {
+						crate::wayvr::desktop_clipboard()
+					} else {
+						arboard::Clipboard::new()
+							.and_then(|mut clipboard| clipboard.get_text())
+							.map_err(Into::into)
+					};
+					#[cfg(not(target_os = "linux"))]
+					let pasted = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
+					match pasted {
 						Ok(text) => {
 							// Continues on a new line after existing text.
 							if !self.read_aloud.is_empty() && !self.read_aloud.ends_with('\n') {
@@ -597,7 +607,7 @@ impl App {
 							}
 							self.read_aloud.push_str(&text);
 						}
-						Err(error) => self.error = format!("Could not paste: {error}"),
+						Err(error) => self.error = format!("Could not paste: {error:#}"),
 					}
 				}
 				if ui
