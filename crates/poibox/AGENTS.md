@@ -34,12 +34,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   instead of speaking. The folder is mirrored live; the rfd folder dialog runs
   on its own thread and `poll()` collects the result. Chatbox text is unchanged.
 - `chatbox_per_sentence` (on by default, live): while speaking, skip interim
-  chatbox text and, after each sentence's playback delay (short sleeping
-  thread), send the text built by `spoken::Spoken`. It joins sentences of one
-  utterance, and a new utterance that starts before the previous audio ends
-  plus `chatbox_join_seconds` (default 3 s); otherwise it starts over. A
-  sentence that would overflow 144 units starts a new page; the OSC pager
-  scrolls one long sentence. Rate limiting can merge short sentences.
+  chatbox text and, after each sentence's playback delay (`Chatbox::set_after`,
+  holding only a `Weak` chatbox), send the text built by `spoken::Spoken`. It
+  joins sentences of one utterance, and a new utterance that starts before the
+  previous audio ends plus `chatbox_join_seconds` (default 3 s); otherwise it
+  starts over. A sentence that would overflow 144 units starts a new page; the
+  OSC pager scrolls one long sentence. Rate limiting can merge short sentences.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.

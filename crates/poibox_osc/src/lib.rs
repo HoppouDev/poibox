@@ -1,8 +1,9 @@
 //! Rate-limited VRChat chatbox output, discovered through OSCQuery.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use vrchat_osc::VRChatOsc;
 use vrchat_osc::rosc::{OscMessage, OscPacket, OscType};
 
@@ -18,24 +19,40 @@ pub const MIN_INTERVAL: Duration = Duration::from_millis(1500);
 /// go out at most once per [`MIN_INTERVAL`]; text set in between replaces
 /// anything not yet sent.
 pub struct Chatbox {
-	tx: watch::Sender<String>,
+	tx: Arc<watch::Sender<String>>,
 	typing: watch::Sender<bool>,
+	delayed: mpsc::UnboundedSender<(Instant, Delayed)>,
 }
+
+/// Produces text at its due time, or `None` to send nothing.
+pub type Delayed = Box<dyn FnOnce() -> Option<String> + Send>;
 
 impl Chatbox {
 	pub fn new() -> Self {
 		let (tx, rx) = watch::channel(String::new());
+		let tx = Arc::new(tx);
 		let (typing, typing_rx) = watch::channel(false);
+		let (delayed, delayed_rx) = mpsc::unbounded_channel();
+		let text = tx.clone();
 		std::thread::spawn(move || {
 			let runtime = tokio::runtime::Builder::new_current_thread()
 				.enable_all()
 				.build();
 			match runtime {
-				Ok(runtime) => runtime.block_on(run(rx, typing_rx)),
+				Ok(runtime) => runtime.block_on(run(rx, typing_rx, delayed_rx, text)),
 				Err(e) => tracing::error!("failed to start OSC runtime: {e}"),
 			}
 		});
-		Self { tx, typing }
+		Self {
+			tx,
+			typing,
+			delayed,
+		}
+	}
+
+	/// Sets the text `make` returns once `delay` has passed, in the order queued.
+	pub fn set_after(&self, delay: Duration, make: Delayed) {
+		let _ = self.delayed.send((Instant::now() + delay, make));
 	}
 
 	/// Shows or hides VRChat's typing indicator; only changes are sent.
@@ -50,14 +67,7 @@ impl Chatbox {
 	/// Queues new text. Unchanged text is not resent, so once speech stops the
 	/// chatbox hides after VRChat's normal message timeout.
 	pub fn set(&self, text: &str) {
-		let text = text.to_owned();
-		self.tx.send_if_modified(|current| {
-			let changed = *current != text;
-			if changed {
-				*current = text;
-			}
-			changed
-		});
+		publish(&self.tx, text.to_owned());
 	}
 }
 
@@ -67,14 +77,46 @@ impl Default for Chatbox {
 	}
 }
 
-async fn run(rx: watch::Receiver<String>, typing: watch::Receiver<bool>) {
+fn publish(tx: &watch::Sender<String>, text: String) {
+	tx.send_if_modified(|current| {
+		let changed = *current != text;
+		if changed {
+			*current = text;
+		}
+		changed
+	});
+}
+
+async fn run(
+	rx: watch::Receiver<String>,
+	typing: watch::Receiver<bool>,
+	delayed: mpsc::UnboundedReceiver<(Instant, Delayed)>,
+	text: Arc<watch::Sender<String>>,
+) {
 	let osc = match VRChatOsc::new(None).await {
 		Ok(osc) => osc,
 		Err(e) => return tracing::error!("failed to start OSC: {e}"),
 	};
 	// Separate tasks, so the text rate limit never delays the indicator.
-	tokio::join!(send_text(&osc, rx), send_typing(&osc, typing));
+	tokio::join!(
+		send_text(&osc, rx),
+		send_typing(&osc, typing),
+		send_delayed(delayed, &text)
+	);
 	osc.shutdown().await;
+}
+
+/// Ends when the `Chatbox` is dropped.
+async fn send_delayed(
+	mut rx: mpsc::UnboundedReceiver<(Instant, Delayed)>,
+	tx: &watch::Sender<String>,
+) {
+	while let Some((at, make)) = rx.recv().await {
+		tokio::time::sleep_until(at.into()).await;
+		if let Some(text) = make() {
+			publish(tx, text);
+		}
+	}
 }
 
 /// Ends when the `Chatbox` is dropped.

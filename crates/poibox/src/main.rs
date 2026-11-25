@@ -406,25 +406,26 @@ impl App {
 									let continues_before = continues;
 									continues = true;
 									let message = font.lock().unwrap().apply(&text);
-									let (chatbox, send_chatbox) =
-										(chatbox.clone(), send_chatbox.clone());
-									// shortcut: one sleeping thread per sentence; fine at speech rates.
+									let send_chatbox = send_chatbox.clone();
+									// Weak: a strong handle queued inside the chatbox would keep it alive.
+									let weak = Arc::downgrade(&chatbox);
 									let (awaiting_text, hearing) =
 										(awaiting_text.clone(), hearing.clone());
 									let first = !continues_before;
-									std::thread::spawn(move || {
-										std::thread::sleep(delay);
-										if send_chatbox.load(Ordering::Relaxed) {
-											chatbox.set(&message);
-										}
-										// The text typing announced is visible now.
-										if first
-											&& awaiting_text.fetch_sub(1, Ordering::Relaxed) == 1
-											&& !hearing.load(Ordering::Relaxed)
-										{
-											chatbox.set_typing(false);
-										}
-									});
+									chatbox.set_after(
+										delay,
+										Box::new(move || {
+											// The text typing announced is visible now.
+											if first
+												&& awaiting_text.fetch_sub(1, Ordering::Relaxed)
+													== 1 && !hearing.load(Ordering::Relaxed)
+												&& let Some(chatbox) = weak.upgrade()
+											{
+												chatbox.set_typing(false);
+											}
+											send_chatbox.load(Ordering::Relaxed).then_some(message)
+										}),
+									);
 								}) as poibox_tts::OnSentence
 							});
 							let folder = poi_folder.lock().unwrap().clone();

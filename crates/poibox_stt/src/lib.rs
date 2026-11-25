@@ -205,7 +205,9 @@ pub fn start(
 		RATE => None,
 		rate => Some(LinearResampler::create(rate, RATE).context("failed to create resampler")?),
 	};
-	let (tx, rx) = mpsc::channel::<(Vec<f32>, bool)>();
+	// About a minute of typical 10–20 ms buffers; beyond that recognition is hopelessly
+	// behind, and newer audio is dropped instead of growing memory without bound.
+	let (tx, rx) = mpsc::sync_channel::<(Vec<f32>, bool)>(4096);
 	let error = Arc::new(Mutex::new(None));
 	let input_peak = Arc::new(AtomicU32::new(0));
 	let input_gain = Arc::new(AtomicU32::new(gain_multiplier(gain_db).to_bits()));
@@ -447,7 +449,7 @@ fn fixes_hoppou() {
 fn build<T>(
 	device: &cpal::Device,
 	config: &cpal::StreamConfig,
-	tx: mpsc::Sender<(Vec<f32>, bool)>,
+	tx: mpsc::SyncSender<(Vec<f32>, bool)>,
 	error: Arc<Mutex<Option<String>>>,
 	input_peak: Arc<AtomicU32>,
 	input_gain: Arc<AtomicU32>,
@@ -462,7 +464,8 @@ where
 		*config,
 		move |data: &[T], _| {
 			let gain = f32::from_bits(input_gain.load(Ordering::Relaxed));
-			let _ = tx.send(capture(data, channels, &open, &input_peak, gain));
+			// Never block the audio callback; a full backlog drops this buffer.
+			let _ = tx.try_send(capture(data, channels, &open, &input_peak, gain));
 		},
 		move |e| {
 			// A dropped or late buffer under load is a glitch, not a dead stream.
@@ -669,7 +672,7 @@ fn captures_from_pipewire_default() {
 	assert_eq!(input_devices()[0], device.description().unwrap().name());
 	let supported = device.default_input_config().unwrap();
 	assert_eq!(supported.sample_format(), SampleFormat::F32);
-	let (tx, rx) = mpsc::channel();
+	let (tx, rx) = mpsc::sync_channel(64);
 	let error = Arc::new(Mutex::new(None));
 	let input_peak = Arc::new(AtomicU32::new(0));
 	let stream = build::<f32>(

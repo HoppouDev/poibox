@@ -16,6 +16,9 @@ Rate-limited sender for the VRChat chatbox over OSC.
   sound) at most every `MIN_INTERVAL` (1.5 s). VRChat documents no exact
   limit.
 - If no VRChat client is found yet, the text is retried up to 5 times.
+- `set_after(delay, make)` queues a closure on a third task that sleeps until
+  each due time in order, then publishes `make()`'s text (`None` sends nothing).
+  It replaces one OS thread per delayed chatbox update.
 - `set_typing(bool)` is a second latest-wins channel sending
   `/chatbox/typing [bool]` on its own task (joined with the text task), so the
   text rate limit never delays it. Like text, a state that reached no client is

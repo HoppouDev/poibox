@@ -56,6 +56,9 @@ Audio capture and speech recognition with sherpa-onnx.
   the current sentence. The lock-free gate is sampled on the capture callback
   and queued with each buffer, so later hand movement cannot erase speech
   waiting behind model inference. The gain-adjusted input meter remains ungated.
+  The capture queue is a `sync_channel(4096)` (about a minute of buffers) fed
+  with `try_send`: the audio callback never blocks, and a hopelessly behind
+  recognizer drops new buffers instead of growing memory.
 - `REPLACEMENTS` fixes mishearings of "Hoppou" (whole-word, ASCII
   case-insensitive). The base list comes from LolaBeta's
   `user_replacements.yaml` (MIT).
