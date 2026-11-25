@@ -510,6 +510,9 @@ impl App {
 			.lock()
 			.unwrap()
 			.clone_from(&self.config.poi_sound_folder);
+		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {
+			speaker.set_voice(&self.config.tts_voice);
+		}
 		if let Some(listener) = &self.listener {
 			listener.set_input_gain(self.config.input_gain_db);
 		}

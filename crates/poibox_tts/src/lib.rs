@@ -45,6 +45,8 @@ pub fn output_devices() -> Vec<String> {
 pub struct Playback {
 	_streams: Vec<cpal::Stream>,
 	tx: mpsc::Sender<Utterance>,
+	/// Voice code the worker switches to before its next utterance.
+	voice: Arc<Mutex<String>>,
 }
 
 struct Utterance {
@@ -90,7 +92,9 @@ impl Playback {
 		on_stage(Some("Loading speech synthesis model"));
 		let preset = voice_preset(voice_code)
 			.with_context(|| format!("Unknown Kokoro voice {voice_code:?}"))?;
-		let voice = Voice::load(model_dir, espeak_dir, provider, preset)?;
+		let mut voice = Voice::load(model_dir, espeak_dir, provider, preset)?;
+		let requested = Arc::new(Mutex::new(voice_code.to_owned()));
+		let wanted = requested.clone();
 		on_stage(Some("Initializing playback devices"));
 		let host = cpal::default_host();
 		let mut streams = Vec::new();
@@ -140,6 +144,16 @@ impl Playback {
 					mut on_sentence,
 					queued,
 				} = utterance;
+				let code = wanted.lock().unwrap().clone();
+				if code != voice.preset.code {
+					match voice_preset(&code)
+						.with_context(|| format!("Unknown Kokoro voice {code:?}"))
+						.and_then(|preset| voice.set_preset(preset))
+					{
+						Ok(()) => tracing::info!(voice = code, "speech voice changed"),
+						Err(error) => tracing::warn!("could not change voice: {error:#}"),
+					}
+				}
 				if let Some(path) = sound {
 					match decode(&path) {
 						Ok((samples, rate)) => {
@@ -235,12 +249,13 @@ impl Playback {
 		Ok(Self {
 			_streams: streams,
 			tx,
+			voice: requested,
 		})
 	}
 
 	/// A handle that queues speech on this playback from anywhere, until it is dropped.
 	pub fn speaker(&self) -> Speaker {
-		Speaker(self.tx.clone())
+		Speaker(self.tx.clone(), self.voice.clone())
 	}
 
 	/// Queues `text` to be spoken after anything already queued.
@@ -383,18 +398,51 @@ fn decodes_stereo_wav_to_mono_at_its_rate() {
 
 /// Queues speech on a [`Playback`]; does nothing once it has been dropped.
 #[derive(Clone)]
-pub struct Speaker(mpsc::Sender<Utterance>);
+pub struct Speaker(mpsc::Sender<Utterance>, Arc<Mutex<String>>);
 
 impl Speaker {
 	pub fn say(&self, text: &str) {
 		let _ = self.0.send(Utterance::new(text));
 	}
+
+	/// Uses `code` from the next utterance on; queued speech keeps its order.
+	pub fn set_voice(&self, code: &str) {
+		let mut voice = self.1.lock().unwrap();
+		if *voice != code {
+			code.clone_into(&mut voice);
+		}
+	}
+}
+
+/// British voices use the UK lexicon (and British eSpeak); the rest use the US one.
+fn lexicon_file(preset: &VoicePreset) -> &'static str {
+	if preset.code.starts_with('b') {
+		"lexicon-gb-en.txt"
+	} else {
+		"lexicon-us-en.txt"
+	}
+}
+
+/// Lowercase word to Kokoro phonemes, plus poibox's own additions.
+fn read_lexicon(path: &Path) -> anyhow::Result<HashMap<String, String>> {
+	let mut lexicon = HashMap::new();
+	for line in std::fs::read_to_string(path)?.lines() {
+		if let Some((word, phonemes)) = line.split_once(' ') {
+			lexicon
+				.entry(word.to_owned())
+				.or_insert_with(|| phonemes.replace(' ', ""));
+		}
+	}
+	lexicon.extend(EXTRA_LEXICON.map(|(w, p)| (w.to_owned(), p.to_owned())));
+	Ok(lexicon)
 }
 
 /// Kokoro plus the pronunciations fed to it, so no word gets skipped.
 struct Voice {
 	tts: OfflineTts,
 	preset: VoicePreset,
+	/// Holds the US and UK lexicons, reread when a voice changes accent.
+	model_dir: std::path::PathBuf,
 	/// Lowercase word to Kokoro phonemes.
 	lexicon: HashMap<String, String>,
 	/// Characters the model has tokens for.
@@ -415,11 +463,7 @@ impl Voice {
 				.with_context(|| format!("{} not found", path.display()))
 		};
 		espeak::check(espeak_dir)?;
-		let lexicon_path = file(if preset.code.starts_with('b') {
-			"lexicon-gb-en.txt"
-		} else {
-			"lexicon-us-en.txt"
-		})?;
+		let lexicon_path = file(lexicon_file(preset))?;
 		let tokens_path = file("tokens.txt")?;
 		let model = if provider.starts_with("cpu") {
 			file("model.int8.onnx").or_else(|_| file("model.onnx"))?
@@ -458,15 +502,7 @@ impl Voice {
 			preset.code
 		);
 
-		let mut lexicon = HashMap::new();
-		for line in std::fs::read_to_string(&lexicon_path)?.lines() {
-			if let Some((word, phonemes)) = line.split_once(' ') {
-				lexicon
-					.entry(word.to_owned())
-					.or_insert_with(|| phonemes.replace(' ', ""));
-			}
-		}
-		lexicon.extend(EXTRA_LEXICON.map(|(w, p)| (w.to_owned(), p.to_owned())));
+		let lexicon = read_lexicon(Path::new(&lexicon_path))?;
 		// Each line is "<symbol> <id>"; the space token's line starts with a space.
 		let tokens = std::fs::read_to_string(&tokens_path)?
 			.lines()
@@ -475,9 +511,24 @@ impl Voice {
 		Ok(Self {
 			tts,
 			preset: *preset,
+			model_dir: model_dir.to_owned(),
 			lexicon,
 			tokens,
 		})
+	}
+
+	/// Switches speaker without reloading the model; the lexicon follows the accent.
+	fn set_preset(&mut self, preset: &VoicePreset) -> anyhow::Result<()> {
+		ensure!(
+			preset.id >= 0 && preset.id < self.tts.num_speakers(),
+			"Voice {} is unavailable in the installed Kokoro model",
+			preset.code
+		);
+		if lexicon_file(preset) != lexicon_file(&self.preset) {
+			self.lexicon = read_lexicon(&self.model_dir.join(lexicon_file(preset)))?;
+		}
+		self.preset = *preset;
+		Ok(())
 	}
 
 	/// Synthesizes `text`, passing each sentence's samples and text to `on_chunk` as soon as it is ready.
@@ -810,4 +861,26 @@ fn times_short_synthesis() {
 		assert!(!audio.samples().is_empty());
 		assert!(audio.samples().iter().all(|sample| sample.is_finite()));
 	}
+}
+
+#[test]
+#[ignore = "needs downloaded Kokoro and eSpeak; switches voices without reloading the model"]
+fn switches_voice_and_accent_without_reloading() {
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = false;
+	let mut voice = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		"cpu",
+		voice_preset("af_bella").unwrap(),
+	)
+	.unwrap();
+	// "tomato" differs between the US and UK lexicons.
+	let american = voice.lexicon.get("tomato").cloned();
+	voice.set_preset(voice_preset("bm_lewis").unwrap()).unwrap();
+	assert_eq!(voice.preset.code, "bm_lewis");
+	assert_ne!(voice.lexicon.get("tomato").cloned(), american);
+	assert!(voice.generate("Hello there.", |_, _| {}).is_some());
+	voice.set_preset(voice_preset("am_adam").unwrap()).unwrap();
+	assert_eq!(voice.lexicon.get("tomato").cloned(), american);
 }

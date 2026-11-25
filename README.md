@@ -245,15 +245,15 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    monitoring** and choose a **Playback device**. Stop listening before changing
    these output settings. **Output → Speech synthesis → Voice** selects from
    28 American and British English voices. Bella is the default; your selection
-   is saved. Stop listening before changing voices.
+   is saved and can change while listening, from the next sentence on.
    **Live → Read aloud** speaks pasted text with your selected voice and
    destination while listening with speech synthesis enabled. It is not sent
    to the chatbox.
    **Poi sounds → Choose folder…** opens your system's folder picker. When a
    finished sentence is only "poi", poibox plays a random WAV, MP3, Ogg or FLAC
    file from that folder instead of speaking it; the chatbox still shows the
-   text. Speech synthesis must be enabled. Stop listening to change the
-   folder; **Clear** turns the sounds off.
+   text. Speech synthesis must be enabled. The folder can change while
+   listening; **Clear** turns the sounds off.
    VRChat running through Proton can receive chatbox OSC on the same machine.
    **Wait for sentence completion** is enabled by default. The chatbox and
    preview update after a pause, so others do not see unfinished text that

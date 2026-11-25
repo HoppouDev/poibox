@@ -50,7 +50,7 @@ const TAB_HEIGHT: f32 = 38.0;
 /// Height of the primary action button.
 const BUTTON_HEIGHT: f32 = 32.0;
 /// The longest primary action label, which sets the button's width.
-const WIDEST_ACTION: &str = "Choose a recording device";
+const WIDEST_ACTION: &str = "Choose a microphone";
 /// Space above, below and right of the primary action button.
 const BUTTON_GAP: f32 = 8.0;
 
@@ -1016,8 +1016,13 @@ impl App {
 
 	fn voice_card(&mut self, ui: &mut egui::Ui) {
 		card(ui, Lucide::Volume2, "Speech synthesis", |ui| {
-			ui.add_enabled_ui(!self.running(), |ui| {
-				ui.checkbox(&mut self.config.speak, "Enable speech synthesis");
+			ui.scope(|ui| {
+				// Voice and poi sounds change live; the rest reopens audio or reloads models.
+				let running = self.running();
+				ui.add_enabled(
+					!running,
+					egui::Checkbox::new(&mut self.config.speak, "Enable speech synthesis"),
+				);
 				if !self.config.speak {
 					ui.label(
 						RichText::new(
@@ -1073,6 +1078,7 @@ impl App {
 					.weak(),
 				);
 				ui.add_space(6.0);
+				ui.add_enabled_ui(!running, |ui| {
 				ui.label("Destination");
 				if ui
 					.radio_value(&mut self.config.voice_to_vrchat, false, "Playback device")
@@ -1127,6 +1133,14 @@ impl App {
 							.color(PEACH),
 						);
 					}
+				}
+				});
+				if running {
+					ui.label(
+						RichText::new("Stop listening to change the destination or playback device.")
+							.small()
+							.color(PEACH),
+					);
 				}
 			});
 			if self.config.speak && !self.ready() {
