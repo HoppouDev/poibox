@@ -11,6 +11,39 @@ use crate::theme::{
 	BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SUBTEXT, SURFACE0, TEXT,
 };
 
+/// Logo and name, painted so the logo centres on the lowercase letters rather than
+/// on the text box, which also holds room for descenders.
+fn brand(ui: &mut egui::Ui, compact: bool) {
+	const ICON: f32 = 22.0;
+	const SIZE: f32 = 18.0;
+	let galley = (!compact).then(|| {
+		ui.painter()
+			.layout_no_wrap("poibox".to_owned(), egui::FontId::proportional(SIZE), TEXT)
+	});
+	let width = ICON + galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x);
+	let (rect, response) =
+		ui.allocate_exact_size(egui::vec2(width, TAB_HEIGHT), egui::Sense::hover());
+	response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "poibox"));
+	let middle = rect.center().y;
+	Lucide::AudioLines.size(ICON).color(MAUVE).image().paint_at(
+		ui,
+		egui::Rect::from_center_size(
+			egui::pos2(rect.left() + ICON / 2.0, middle),
+			egui::vec2(ICON, ICON),
+		),
+	);
+	if let Some(galley) = galley {
+		let baseline = galley.rows.first().map_or(galley.size().y * 0.8, |row| {
+			row.pos.y + row.glyphs.first().map_or(0.0, |glyph| glyph.pos.y)
+		});
+		// IBM Plex's lowercase letters are centred about 0.26 em above the baseline;
+		// raised a further 2 px to sit optically level with the logo.
+		let top = middle + 0.26 * SIZE - baseline - 2.0;
+		ui.painter()
+			.galley(egui::pos2(rect.left() + ICON + 8.0, top), galley, TEXT);
+	}
+}
+
 /// Height of the header row: page tabs and the primary action.
 const TAB_HEIGHT: f32 = 38.0;
 
@@ -120,10 +153,7 @@ impl App {
 			// The full row height up front, so the brand centres on the tabs added after it.
 			ui.set_min_height(TAB_HEIGHT);
 			ui.spacing_mut().item_spacing.x = 12.0;
-			ui.add(Lucide::AudioLines.size(22.0).color(MAUVE));
-			if !compact {
-				ui.label(RichText::new("poibox").size(18.0).strong());
-			}
+			brand(ui, compact);
 			self.tabs(ui, ui.available_width() - button - 12.0);
 			ui.allocate_ui_with_layout(
 				egui::vec2(button, TAB_HEIGHT),
@@ -270,49 +300,152 @@ impl App {
 		}
 	}
 
+	/// The primary action: start, a setup step, cancel startup, or stop listening.
 	fn power_button(&mut self, ui: &mut egui::Ui, compact: bool) {
-		let running = self.running();
-		let (icon, label, color) = if self.starting.is_some() {
-			(Lucide::Square, "Cancel startup", PEACH)
-		} else if self.listener.is_some() {
-			(Lucide::Square, "Stop listening", RED)
-		} else if !self.ready() {
-			(Lucide::Download, "Set up components", MAUVE)
-		} else if !self.config.chatbox && !self.config.speak {
-			(Lucide::MessageSquareText, "Choose an output", MAUVE)
-		} else if self.device().is_empty() {
-			(Lucide::Mic, "Choose a recording device", MAUVE)
-		} else {
-			(Lucide::Mic, "Start listening", MAUVE)
-		};
-		let image = icon.size(18.0).color(CRUST).image();
-		let button = if compact {
-			egui::Button::image(image)
-		} else {
-			egui::Button::image_and_text(image, RichText::new(label).strong().color(CRUST))
+		enum State {
+			Start,
+			Setup(Lucide, &'static str, Page),
+			Starting,
+			Listening,
 		}
-		.fill(color)
-		.corner_radius(9)
-		.min_size(egui::vec2(ui.available_width(), 32.0));
-		let response = ui.add(button);
+		let state = if self.starting.is_some() {
+			State::Starting
+		} else if self.listener.is_some() {
+			State::Listening
+		} else if !self.ready() {
+			State::Setup(Lucide::Download, "Set up components", Page::Downloads)
+		} else if !self.config.chatbox && !self.config.speak {
+			State::Setup(Lucide::MessageSquareText, "Choose an output", Page::Output)
+		} else if self.device().is_empty() {
+			State::Setup(Lucide::Mic, "Choose a recording device", Page::Recording)
+		} else {
+			State::Start
+		};
+		let (rect, response) =
+			ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+		let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+		let hovered = response.hovered();
+		// Icon, label, text/icon colour, fill and outline for the current state.
+		let (icon, label, ink, fill, stroke) = match state {
+			State::Start => (
+				Lucide::Mic,
+				"Start listening",
+				CRUST,
+				if hovered {
+					MAUVE.gamma_multiply(0.85)
+				} else {
+					MAUVE
+				},
+				None,
+			),
+			State::Setup(icon, label, _) => (
+				icon,
+				label,
+				MAUVE,
+				if hovered {
+					SURFACE0
+				} else {
+					Color32::TRANSPARENT
+				},
+				Some(MAUVE),
+			),
+			State::Starting if hovered => (Lucide::X, "Cancel", PEACH, SURFACE0, Some(PEACH)),
+			State::Starting => (Lucide::LoaderCircle, "Starting…", TEXT, SURFACE0, None),
+			State::Listening if hovered => (Lucide::Square, "Stop listening", CRUST, RED, None),
+			State::Listening => (
+				Lucide::Mic,
+				"Listening",
+				TEXT,
+				RED.gamma_multiply(0.18),
+				Some(RED.gamma_multiply(0.6)),
+			),
+		};
+		response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
 		let response = if compact {
 			response.on_hover_text(label)
 		} else {
 			response
 		};
+		let painter = ui.painter();
+		let round = rect.height() / 2.0;
+		painter.rect_filled(rect, round, fill);
+		if let Some(stroke) = stroke {
+			painter.rect_stroke(
+				rect.shrink(0.5),
+				round,
+				egui::Stroke::new(1.0, stroke),
+				egui::StrokeKind::Inside,
+			);
+		}
+		let galley = (!compact).then(|| {
+			painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(14.0), ink)
+		});
+		let chevron = matches!(state, State::Setup(..)) && !compact;
+		let content = 16.0
+			+ galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x)
+			+ if chevron { 6.0 + 14.0 } else { 0.0 };
+		let mut x = rect.center().x - content / 2.0;
+		let icon_rect = egui::Rect::from_center_size(
+			egui::pos2(x + 8.0, rect.center().y),
+			egui::vec2(16.0, 16.0),
+		);
+		match state {
+			State::Starting if !hovered => {
+				egui::Spinner::new()
+					.size(16.0)
+					.color(PEACH)
+					.paint_at(ui, icon_rect);
+			}
+			State::Listening if !hovered => {
+				// A live dot: its halo follows the input level and it brightens while speech is heard.
+				let level = ((self.input_level_db + 60.0) / 60.0).clamp(0.0, 1.0);
+				let speech = self.activity.lock().unwrap().is_speech();
+				let centre = icon_rect.center();
+				painter.circle_filled(
+					centre,
+					4.0 + 4.0 * level,
+					RED.gamma_multiply(0.25 + 0.35 * level),
+				);
+				painter.circle_filled(
+					centre,
+					4.0,
+					if speech { RED } else { RED.gamma_multiply(0.7) },
+				);
+			}
+			_ => {
+				icon.size(16.0).color(ink).image().paint_at(ui, icon_rect);
+			}
+		}
+		x += 16.0 + 8.0;
+		if let Some(galley) = galley {
+			let width = galley.size().x;
+			painter.galley(
+				egui::pos2(x, rect.center().y - galley.size().y / 2.0),
+				galley,
+				ink,
+			);
+			x += width + 6.0;
+		}
+		if chevron {
+			Lucide::ChevronRight.size(14.0).color(ink).image().paint_at(
+				ui,
+				egui::Rect::from_center_size(
+					egui::pos2(x + 7.0, rect.center().y),
+					egui::vec2(14.0, 14.0),
+				),
+			);
+		}
 		if response.clicked() {
-			if running {
-				(self.listener, self.starting) = (None, None);
-			} else {
-				self.installer.refresh(&self.paths);
-				if !self.ready() {
-					self.navigate(Page::Downloads);
-				} else if !self.config.chatbox && !self.config.speak {
-					self.navigate(Page::Output);
-				} else if self.device().is_empty() {
-					self.navigate(Page::Recording);
-				} else {
-					self.start(ui.ctx());
+			match state {
+				State::Starting | State::Listening => (self.listener, self.starting) = (None, None),
+				State::Setup(_, _, page) => self.navigate(page),
+				State::Start => {
+					self.installer.refresh(&self.paths);
+					if self.ready() {
+						self.start(ui.ctx());
+					} else {
+						self.navigate(Page::Downloads);
+					}
 				}
 			}
 		}

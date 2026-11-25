@@ -122,6 +122,13 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   hover labels, depending on whether the widest label fits. `card()` lays
   content out top-down because `columns` justify their layout, which also
   justified wrapped text.
+- `power_button()` is a painted pill with four states: Start (filled accent),
+  Setup (outlined, label and chevron; navigates to Downloads, Output or
+  Recording), Starting (spinner; hover shows Cancel) and Listening (red tint and
+  a live dot whose halo follows the input level and brightens on speech; hover
+  shows a solid "Stop listening"). `brand()` paints the logo and name so the
+  logo centres on the lowercase letters, not the text box with its descender
+  room.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the
