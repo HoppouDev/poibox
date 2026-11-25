@@ -333,6 +333,12 @@ messages, when you ask ("Jarvis, turn on my hat"). Answers are always plain
 sentences: links, citations, lists, markdown and emoji are removed. It never
 changes VRCFury tracking-control or version parameters.
 
+**Remember conversations** keeps what you've told Jarvis between runs, saved
+in poibox's data folder and readable by you alone; as it grows, older
+exchanges are summarized. **Forget** clears it. Requests through OpenRouter
+ask for prompt caching, so the repeated instructions and conversation cost
+less.
+
 ## WayVR panel (Linux)
 
 With [WayVR](https://wayvr.org) running, the footer shows **Open in WayVR**.

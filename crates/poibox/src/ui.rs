@@ -1217,6 +1217,19 @@ impl App {
 				.small()
 				.weak(),
 			);
+			ui.horizontal(|ui| {
+				ui.checkbox(&mut self.config.jarvis_memory, "Remember conversations");
+				if ui.button("Forget").clicked() {
+					self.jarvis.forget();
+				}
+			});
+			ui.label(
+				RichText::new(
+					"Keeps what you've told Jarvis between runs, saved on this computer. Older exchanges are summarized as it grows. Forget clears it.",
+				)
+				.small()
+				.weak(),
+			);
 			let status = self.jarvis_status.lock().unwrap().clone();
 			if !status.is_empty() {
 				ui.label(RichText::new(status).small().color(PEACH));

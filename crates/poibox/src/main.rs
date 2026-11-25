@@ -615,6 +615,7 @@ impl App {
 			settings.web_search = self.config.jarvis_web_search;
 			settings.fetch_pages = self.config.jarvis_fetch_pages;
 			settings.osc_tools = self.config.jarvis_osc_tools;
+			settings.memory = self.config.jarvis_memory;
 			settings.key.clone_from(&self.jarvis_key);
 		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {
