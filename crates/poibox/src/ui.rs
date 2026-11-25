@@ -1098,6 +1098,30 @@ impl App {
 				return;
 			}
 			ui.add_space(6.0);
+			ui.label("Voice");
+			egui::ComboBox::from_id_salt("jarvis voice")
+				.selected_text(if self.config.jarvis_voice.is_empty() {
+					"Same as speech voice"
+				} else {
+					poibox_tts::voice_preset(&self.config.jarvis_voice)
+						.map_or("Unavailable voice — select another", |voice| voice.name)
+				})
+				.width(ui.available_width())
+				.show_ui(ui, |ui| {
+					ui.selectable_value(
+						&mut self.config.jarvis_voice,
+						String::new(),
+						"Same as speech voice",
+					);
+					for voice in poibox_tts::VOICES {
+						ui.selectable_value(
+							&mut self.config.jarvis_voice,
+							voice.code.to_owned(),
+							voice.name,
+						);
+					}
+				});
+			ui.add_space(6.0);
 			ui.label("API base URL");
 			let url = ui.add(
 				egui::TextEdit::singleline(&mut self.config.jarvis_base_url)

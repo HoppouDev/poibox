@@ -91,6 +91,8 @@ struct App {
 	/// Mirrored from the config and the saved key by `sync()`; snapshot per question.
 	jarvis_settings: Arc<Mutex<jarvis::Settings>>,
 	jarvis_enabled: Arc<AtomicBool>,
+	/// Mirrored from the config by `sync()`; empty speaks with the speech voice.
+	jarvis_voice: Arc<Mutex<String>>,
 	/// The API key field's text (shown masked).
 	jarvis_key: String,
 	jarvis_models: Vec<jarvis::ModelInfo>,
@@ -151,6 +153,7 @@ impl Default for App {
 			jarvis: Arc::new(jarvis::Jarvis::new(Some(chatbox.clone()))),
 			jarvis_settings: Arc::default(),
 			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
+			jarvis_voice: Arc::new(Mutex::new(config.jarvis_voice.clone())),
 			jarvis_key: jarvis::load_key(),
 			jarvis_models: Vec::new(),
 			jarvis_scan: None,
@@ -343,6 +346,7 @@ impl App {
 			self.jarvis_enabled.clone(),
 			self.jarvis_status.clone(),
 		);
+		let jarvis_voice = self.jarvis_voice.clone();
 		let (jarvis_speaker, jarvis_chatbox, jarvis_send, jarvis_font) = (
 			speaker.clone(),
 			chatbox.clone(),
@@ -495,6 +499,7 @@ impl App {
 						{
 							let settings = jarvis_settings.lock().unwrap().clone();
 							let heard = jarvis_heard.clone();
+							let voice = jarvis_voice.lock().unwrap().clone();
 							let (speaker, chatbox, send, font, status, ctx) = (
 								jarvis_speaker.clone(),
 								jarvis_chatbox.clone(),
@@ -514,7 +519,7 @@ impl App {
 											*heard.lock().unwrap() = format!("Jarvis: {answer}");
 											if let Some(speaker) = speaker.lock().unwrap().as_ref()
 											{
-												speaker.say(&answer);
+												speaker.say_as(&answer, &voice);
 											}
 											if send.load(Ordering::Relaxed) {
 												let font = *font.lock().unwrap();
@@ -607,6 +612,10 @@ impl App {
 			.unwrap()
 			.clone_from(&self.config.poi_sound_folder);
 		self.jarvis_enabled.store(self.config.jarvis, relaxed);
+		self.jarvis_voice
+			.lock()
+			.unwrap()
+			.clone_from(&self.config.jarvis_voice);
 		{
 			let mut settings = self.jarvis_settings.lock().unwrap();
 			settings.base_url.clone_from(&self.config.jarvis_base_url);

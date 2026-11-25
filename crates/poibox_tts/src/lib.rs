@@ -56,6 +56,8 @@ struct Utterance {
 	sound: Option<std::path::PathBuf>,
 	/// Told each sentence as it is queued, or the whole text if no audio comes.
 	on_sentence: Option<OnSentence>,
+	/// Speaks with this voice instead of the playback's current one.
+	voice: Option<String>,
 	queued: Instant,
 }
 
@@ -70,6 +72,7 @@ impl Utterance {
 			text: text.to_owned(),
 			sound: None,
 			on_sentence: None,
+			voice: None,
 			queued: Instant::now(),
 		}
 	}
@@ -142,9 +145,10 @@ impl Playback {
 					text,
 					sound,
 					mut on_sentence,
+					voice: own_voice,
 					queued,
 				} = utterance;
-				let code = wanted.lock().unwrap().clone();
+				let code = own_voice.unwrap_or_else(|| wanted.lock().unwrap().clone());
 				if code != voice.preset.code {
 					match voice_preset(&code)
 						.with_context(|| format!("Unknown Kokoro voice {code:?}"))
@@ -403,6 +407,15 @@ pub struct Speaker(mpsc::Sender<Utterance>, Arc<Mutex<String>>);
 impl Speaker {
 	pub fn say(&self, text: &str) {
 		let _ = self.0.send(Utterance::new(text));
+	}
+
+	/// Like [`Self::say`] in voice `code` (empty: the current voice), leaving the
+	/// current voice for later speech.
+	pub fn say_as(&self, text: &str, code: &str) {
+		let _ = self.0.send(Utterance {
+			voice: (!code.is_empty()).then(|| code.to_owned()),
+			..Utterance::new(text)
+		});
 	}
 
 	/// Uses `code` from the next utterance on; queued speech keeps its order.

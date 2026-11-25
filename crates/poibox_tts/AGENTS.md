@@ -50,6 +50,8 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   `Speaker::set_voice` changes it live: before each utterance the worker calls
   `Voice::set_preset`, which keeps the model and rereads the lexicon only when
   the accent changes (`switches_voice_and_accent_without_reloading`, ignored).
+  `Speaker::say_as(text, code)` speaks one utterance in another voice (Jarvis's)
+  without changing the current one; the next utterance switches back.
   Generate at speed 1.0 and resample from the model's actual sample rate.
   British voices use `lexicon-gb-en.txt` and British eSpeak fallback; American
   voices use `lexicon-us-en.txt`. eSpeak's global voice changes stay under its

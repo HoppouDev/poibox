@@ -317,7 +317,8 @@ The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
 The **Jarvis** tab answers sentences that start with "Jarvis", such as "Jarvis,
 how far is the Moon?". The answer is kept very short, spoken with your voice
-output when speech synthesis is on and sent to the chatbox as "Jarvis: …". It
+output when speech synthesis is on (in its own **Voice**, or the speech voice
+by default) and sent to the chatbox as "Jarvis: …". It
 works with any OpenAI-compatible API: set the **API base URL** (OpenRouter by
 default) and an **API key**, which is stored only in `jarvis.key` beside your
 poibox settings, readable by you alone. Choose the **Model** from the searchable
