@@ -4525,6 +4525,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dirs",
+ "reqwest",
  "rig-core",
  "serde_json",
  "tokio",

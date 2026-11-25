@@ -605,6 +605,7 @@ impl App {
 			settings.model.clone_from(&self.config.jarvis_model);
 			settings.nitro = self.config.jarvis_nitro;
 			settings.web_search = self.config.jarvis_web_search;
+			settings.fetch_pages = self.config.jarvis_fetch_pages;
 			settings.key.clone_from(&self.jarvis_key);
 		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {

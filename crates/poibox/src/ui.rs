@@ -1201,6 +1201,14 @@ impl App {
 				.small()
 				.weak(),
 			);
+			ui.checkbox(&mut self.config.jarvis_fetch_pages, "Read web pages");
+			ui.label(
+				RichText::new(
+					"Lets Jarvis open a public page when it needs the full text. Needs a model with tool calls; local and private network addresses are never read.",
+				)
+				.small()
+				.weak(),
+			);
 			let status = self.jarvis_status.lock().unwrap().clone();
 			if !status.is_empty() {
 				ui.label(RichText::new(status).small().color(PEACH));

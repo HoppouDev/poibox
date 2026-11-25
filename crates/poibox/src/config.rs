@@ -63,6 +63,8 @@ pub struct Config {
 	pub jarvis_nitro: bool,
 	/// OpenRouter's web search for Jarvis (charged per search by OpenRouter).
 	pub jarvis_web_search: bool,
+	/// Let Jarvis read public web pages through a tool call.
+	pub jarvis_fetch_pages: bool,
 }
 
 impl Default for Config {
@@ -98,6 +100,7 @@ impl Default for Config {
 			jarvis_model: poibox_jarvis::DEFAULT_MODEL.into(),
 			jarvis_nitro: true,
 			jarvis_web_search: true,
+			jarvis_fetch_pages: true,
 		}
 	}
 }
@@ -203,6 +206,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		jarvis_model: "local".into(),
 		jarvis_nitro: false,
 		jarvis_web_search: false,
+		jarvis_fetch_pages: false,
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
