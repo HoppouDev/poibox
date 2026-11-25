@@ -17,6 +17,8 @@ mod scheduling;
 mod spoken;
 mod theme;
 mod ui;
+#[cfg(target_os = "linux")]
+mod wayvr;
 
 use eframe::egui;
 use poibox_fancify::Font;

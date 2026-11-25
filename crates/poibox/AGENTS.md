@@ -140,6 +140,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   status colour) that open the page controlling them: compute device (warning when
   the selected adapter is missing), recording activation/SteamVR state and
   installation progress. SteamVR panel actions sit on the right.
+- `wayvr.rs` (Linux only): `available()` looks for `wayvrctl` on PATH;
+  `inside()` checks WayVR's `WAYVR_DISPLAY_AUTH`. The footer's Open in WayVR
+  saves the config, runs `wayvrctl process-launch <POIBOX_LAUNCHER or exe>
+  920x780 floating --name poibox` and closes this window on success.
+  `wayvrctl` exits 0 even when launching fails; only a printed process handle
+  (`{"user":…}`) counts as success.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the

@@ -313,6 +313,14 @@ running to manage registration. Unregister and register again if you move
 the executable.
 The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
+## WayVR panel (Linux)
+
+With [WayVR](https://wayvr.org) running, the footer shows **Open in WayVR**.
+It saves your settings, reopens poibox as a floating WayVR panel and closes
+the desktop window, so only one copy uses your microphone. WayVR also lists
+installed poibox in its app launcher. Inside WayVR the footer shows **WayVR
+panel**.
+
 ## Optional GPU acceleration
 
 Choose a device in **Compute → Compute device**. GPU-capable builds default to

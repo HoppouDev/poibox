@@ -146,6 +146,22 @@ impl App {
 				self.navigate(Page::Downloads);
 			}
 			ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+				#[cfg(target_os = "linux")]
+				if crate::wayvr::inside() {
+					chip(ui, Lucide::Glasses, "WayVR panel", GREEN);
+				} else if crate::wayvr::available()
+					&& ui
+						.small_button("Open in WayVR")
+						.on_hover_text("Reopen poibox as a WayVR panel and close this window")
+						.clicked()
+				{
+					// Settings first: the panel is a new process that reads them at startup.
+					self.config.save();
+					match crate::wayvr::launch() {
+						Ok(()) => self.quit_requested = true,
+						Err(error) => self.error = format!("{error:#}"),
+					}
+				}
 				let panel = self.hand.panel();
 				if panel.ready() {
 					if panel.visible() {
