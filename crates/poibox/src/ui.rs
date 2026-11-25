@@ -47,6 +47,12 @@ fn brand(ui: &mut egui::Ui, compact: bool) {
 
 /// Height of the header row: page tabs and the primary action.
 const TAB_HEIGHT: f32 = 38.0;
+/// Height of the primary action button.
+const BUTTON_HEIGHT: f32 = 32.0;
+/// The longest primary action label, which sets the button's width.
+const WIDEST_ACTION: &str = "Choose a recording device";
+/// Space above, below and right of the primary action button.
+const BUTTON_GAP: f32 = 8.0;
 
 impl App {
 	pub(super) fn render(&mut self, ui: &mut egui::Ui) {
@@ -55,55 +61,19 @@ impl App {
 			.show_separator_line(false)
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin {
 				left: 18,
-				right: 18,
+				right: BUTTON_GAP as i8,
 				top: 10,
 				bottom: 0,
 			}))
 			.show(ui, |ui| self.navigation(ui));
 		egui::Panel::bottom("session footer")
-			.frame(egui::Frame::new().fill(MANTLE).inner_margin(12))
-			.show(ui, |ui| {
-				ui.horizontal_wrapped(|ui| {
-					badge(ui, self.compute_label(), MAUVE);
-					if self.config.hand_to_talk {
-						badge(
-							ui,
-							if self.hand.connected() {
-								"SteamVR connected"
-							} else {
-								"SteamVR offline"
-							},
-							if self.hand.connected() {
-								GREEN
-							} else {
-								OVERLAY0
-							},
-						);
-					} else {
-						badge(ui, "Continuous recording", OVERLAY0);
-					}
-					if self.installer.busy()
-						&& ui.small_button("Installation in progress →").clicked()
-					{
-						self.navigate(Page::Downloads);
-					}
-					if self.hand.panel().ready() {
-						if self.hand.panel().visible() {
-							badge(ui, "SteamVR panel active", GREEN);
-							if ui.small_button("Close poibox").clicked() {
-								self.quit_requested = true;
-							}
-						} else if ui.small_button("Open in SteamVR").clicked() {
-							self.hand.panel().show();
-						}
-					} else if self.config.steamvr_panel
-						&& self.hand.connected()
-						&& ui.small_button("Panel settings").clicked()
-					{
-						self.navigate(Page::Recording);
-					}
-				});
-			});
+			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin {
+				left: 12,
+				right: BUTTON_GAP as i8,
+				top: 5,
+				bottom: 5,
+			}))
+			.show(ui, |ui| self.footer(ui));
 		egui::CentralPanel::default()
 			.frame(egui::Frame::new().fill(BASE))
 			.show(ui, |ui| {
@@ -136,6 +106,77 @@ impl App {
 			});
 	}
 
+	/// Status chips that open the page controlling them, and SteamVR panel actions.
+	fn footer(&mut self, ui: &mut egui::Ui) {
+		ui.horizontal(|ui| {
+			ui.spacing_mut().item_spacing.x = 4.0;
+			let gpu_missing = self.compute_scan.is_none()
+				&& !self
+					.compute_devices
+					.iter()
+					.any(|info| info.device == self.config.compute_device);
+			let (icon, color) = if gpu_missing {
+				(Lucide::TriangleAlert, PEACH)
+			} else {
+				(Lucide::Cpu, SUBTEXT)
+			};
+			let compute = self.compute_label().to_owned();
+			if chip(ui, icon, &compute, color, None)
+				.on_hover_text("Compute settings")
+				.clicked()
+			{
+				self.navigate(Page::Compute);
+			}
+			let activation = if !self.config.hand_to_talk {
+				chip(ui, Lucide::Mic, "Continuous recording", SUBTEXT, None)
+			} else if self.hand.connected() {
+				chip(
+					ui,
+					Lucide::Headset,
+					"SteamVR connected",
+					SUBTEXT,
+					Some(GREEN),
+				)
+			} else {
+				chip(
+					ui,
+					Lucide::Headset,
+					"SteamVR offline",
+					SUBTEXT,
+					Some(OVERLAY0),
+				)
+			};
+			if activation.on_hover_text("Recording activation").clicked() {
+				self.navigate(Page::Recording);
+			}
+			if self.installer.busy()
+				&& chip(ui, Lucide::Download, "Installing…", PEACH, None)
+					.on_hover_text("Open Downloads")
+					.clicked()
+			{
+				self.navigate(Page::Downloads);
+			}
+			ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+				let panel = self.hand.panel();
+				if panel.ready() {
+					if panel.visible() {
+						if ui.small_button("Close poibox").clicked() {
+							self.quit_requested = true;
+						}
+						chip(ui, Lucide::Glasses, "Panel open", SUBTEXT, Some(GREEN));
+					} else if ui.small_button("Open in SteamVR").clicked() {
+						panel.show();
+					}
+				} else if self.config.steamvr_panel
+					&& self.hand.connected()
+					&& ui.small_button("Panel settings").clicked()
+				{
+					self.navigate(Page::Recording);
+				}
+			});
+		});
+	}
+
 	fn navigate(&mut self, page: Page) {
 		if page == Page::Downloads && self.page != page && !self.installer.busy() {
 			self.installer.refresh(&self.paths);
@@ -153,22 +194,36 @@ impl App {
 	fn navigation(&mut self, ui: &mut egui::Ui) {
 		// Tabs and the primary action share one row; narrow windows get an icon button.
 		let compact = ui.available_width() < 620.0;
-		let button = if compact { 44.0 } else { 200.0 };
+		// Wide enough that the widest centred label clears the icon on both sides.
+		let widest = ui
+			.painter()
+			.layout_no_wrap(
+				WIDEST_ACTION.to_owned(),
+				egui::FontId::proportional(14.0),
+				TEXT,
+			)
+			.size()
+			.x;
+		let button = if compact {
+			44.0
+		} else {
+			// Per side: the icon's inset, the icon and a gap before the text.
+			widest + 2.0 * ((BUTTON_HEIGHT - 16.0) / 2.0 + 16.0 + 8.0)
+		};
 		ui.horizontal(|ui| {
 			// The full row height up front, so the brand centres on the tabs added after it.
 			ui.set_min_height(TAB_HEIGHT);
 			ui.spacing_mut().item_spacing.x = 12.0;
 			brand(ui, compact);
 			self.tabs(ui, ui.available_width() - button - 12.0);
-			ui.allocate_ui_with_layout(
-				egui::vec2(button, TAB_HEIGHT),
-				egui::Layout::top_down_justified(egui::Align::Center),
-				|ui| {
-					// Centre the 32 px button on the tab row.
-					ui.add_space((TAB_HEIGHT - 32.0) / 2.0);
-					self.power_button(ui, compact);
-				},
+			let (row, _) =
+				ui.allocate_exact_size(egui::vec2(button, TAB_HEIGHT), egui::Sense::hover());
+			// Equal gaps above, below and right: it rises into the header's top margin.
+			let rect = egui::Rect::from_min_max(
+				egui::pos2(row.left(), row.bottom() - BUTTON_GAP - BUTTON_HEIGHT),
+				egui::pos2(row.right(), row.bottom() - BUTTON_GAP),
 			);
+			self.power_button(ui, rect, compact);
 		});
 	}
 
@@ -309,7 +364,7 @@ impl App {
 	}
 
 	/// The primary action: start, a setup step, cancel startup, or stop listening.
-	fn power_button(&mut self, ui: &mut egui::Ui, compact: bool) {
+	fn power_button(&mut self, ui: &mut egui::Ui, rect: egui::Rect, compact: bool) {
 		enum State {
 			Start,
 			Setup(Lucide, &'static str, Page),
@@ -325,13 +380,17 @@ impl App {
 		} else if !self.config.chatbox && !self.config.speak {
 			State::Setup(Lucide::MessageSquareText, "Choose an output", Page::Output)
 		} else if self.device().is_empty() {
-			State::Setup(Lucide::Mic, "Choose a recording device", Page::Recording)
+			State::Setup(Lucide::Mic, WIDEST_ACTION, Page::Recording)
 		} else {
 			State::Start
 		};
-		let (rect, response) =
-			ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-		let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+		let response = ui
+			.interact(
+				rect,
+				ui.scope_id().with("primary action"),
+				egui::Sense::click(),
+			)
+			.on_hover_cursor(egui::CursorIcon::PointingHand);
 		let hovered = response.hovered();
 		// Icon, label, text/icon colour, fill and outline for the current state.
 		let (icon, label, ink, fill, stroke) = match state {
@@ -389,12 +448,16 @@ impl App {
 			painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(14.0), ink)
 		});
 		let chevron = matches!(state, State::Setup(..)) && !compact;
-		let content = 16.0
-			+ galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x)
-			+ if chevron { 6.0 + 14.0 } else { 0.0 };
-		let mut x = rect.center().x - content / 2.0;
+		// The icon keeps the button's vertical inset from the left edge; the label centres
+		// on the whole button; icon-only buttons centre the icon.
+		let inset = (BUTTON_HEIGHT - 16.0) / 2.0;
+		let icon_x = if compact {
+			rect.center().x
+		} else {
+			rect.left() + inset + 8.0
+		};
 		let icon_rect = egui::Rect::from_center_size(
-			egui::pos2(x + 8.0, rect.center().y),
+			egui::pos2(icon_x, rect.center().y),
 			egui::vec2(16.0, 16.0),
 		);
 		match state {
@@ -424,21 +487,15 @@ impl App {
 				icon.size(16.0).color(ink).image().paint_at(ui, icon_rect);
 			}
 		}
-		x += 16.0 + 8.0;
 		if let Some(galley) = galley {
-			let width = galley.size().x;
-			painter.galley(
-				egui::pos2(x, rect.center().y - galley.size().y / 2.0),
-				galley,
-				ink,
-			);
-			x += width + 6.0;
+			let size = galley.size();
+			painter.galley(rect.center() - size / 2.0, galley, ink);
 		}
 		if chevron {
 			Lucide::ChevronRight.size(14.0).color(ink).image().paint_at(
 				ui,
 				egui::Rect::from_center_size(
-					egui::pos2(x + 7.0, rect.center().y),
+					egui::pos2(rect.right() - inset - 7.0, rect.center().y),
 					egui::vec2(14.0, 14.0),
 				),
 			);
@@ -1436,6 +1493,42 @@ fn status(ui: &mut egui::Ui, icon: Lucide, color: Color32, text: &str) {
 		ui.add(icon.size(16.0).color(color));
 		ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
 	});
+}
+
+/// A compact footer status: icon (or a coloured status dot before it) and small text,
+/// highlighted on hover because it opens the related page.
+fn chip(
+	ui: &mut egui::Ui,
+	icon: Lucide,
+	text: &str,
+	color: Color32,
+	dot: Option<Color32>,
+) -> egui::Response {
+	let galley =
+		ui.painter()
+			.layout_no_wrap(text.to_owned(), egui::FontId::proportional(12.0), color);
+	let dot_width = if dot.is_some() { 10.0 } else { 0.0 };
+	let size = egui::vec2(8.0 + dot_width + 13.0 + 6.0 + galley.size().x + 8.0, 22.0);
+	let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+	let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+	response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+	let painter = ui.painter();
+	if response.hovered() {
+		painter.rect_filled(rect, 6.0, SURFACE0);
+	}
+	let mut x = rect.left() + 8.0;
+	if let Some(dot) = dot {
+		painter.circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.0, dot);
+		x += dot_width;
+	}
+	icon.size(13.0).color(color).image().paint_at(
+		ui,
+		egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 6.5), egui::vec2(13.0, 13.0)),
+	);
+	x += 13.0 + 6.0;
+	let size = galley.size();
+	painter.galley(egui::pos2(x, rect.center().y - size.y / 2.0), galley, color);
+	response
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {

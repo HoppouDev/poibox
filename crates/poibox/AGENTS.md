@@ -122,13 +122,19 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   hover labels, depending on whether the widest label fits. `card()` lays
   content out top-down because `columns` justify their layout, which also
   justified wrapped text.
-- `power_button()` is a painted pill with four states: Start (filled accent),
-  Setup (outlined, label and chevron; navigates to Downloads, Output or
-  Recording), Starting (spinner; hover shows Cancel) and Listening (red tint and
-  a live dot whose halo follows the input level and brightens on speech; hover
-  shows a solid "Stop listening"). `brand()` paints the logo and name so the
-  logo centres on the lowercase letters, not the text box with its descender
-  room.
+- `power_button()` paints the primary action in an explicit rect with
+  `BUTTON_GAP` (8 px) above, below and right; it rises into the header's top
+  margin. States: Start (filled accent), Setup (outlined with a chevron;
+  navigates to Downloads, Output or Recording), Starting (spinner; hover shows
+  Cancel) and Listening (red tint and a live dot whose halo follows the input
+  level and brightens on speech; hover shows a solid "Stop listening"). The
+  icon sits at the left inset and the label centres on the whole button, which
+  is sized from `WIDEST_ACTION` so labels never overlap the icon. `brand()`
+  centres the logo on the lowercase letters, not the text box.
+- `footer()` is a slim status bar of `chip()`s (icon, optional status dot,
+  small text) that open the page controlling them: compute device (warning when
+  the selected adapter is missing), recording activation/SteamVR state and
+  installation progress. SteamVR panel actions sit on the right.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the
