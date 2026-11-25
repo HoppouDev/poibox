@@ -238,6 +238,8 @@ impl App {
 		];
 		const HEIGHT: f32 = TAB_HEIGHT;
 		const ROUND: f32 = 10.0;
+		// Below ROUND·(1 − 1/√2) ≈ 2.9 the hover fill would reach a neighbour's curve.
+		const HOVER_INSET: f32 = 5.0;
 		let (strip, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
 		// Leave room for the selected tab's outward curves at both ends.
 		let width = ((strip.width() - 2.0 * ROUND) / PAGES.len() as f32).min(168.0);
@@ -260,6 +262,38 @@ impl App {
 				egui::vec2(width, HEIGHT),
 			)
 		};
+		// The selected tab first, so hover fills beside it are never painted over.
+		if let Some(index) = PAGES.iter().position(|(page, _, _)| *page == self.page) {
+			let rect = tab_rect(index);
+			let bottom = rect.bottom();
+			painter.rect_filled(
+				rect,
+				egui::CornerRadius {
+					nw: ROUND as u8,
+					ne: ROUND as u8,
+					sw: 0,
+					se: 0,
+				},
+				BASE,
+			);
+			// Inverted corners: fill a square beside the tab, then carve it with the strip colour.
+			for (corner, centre) in [
+				(rect.left() - ROUND, rect.left() - ROUND),
+				(rect.right(), rect.right() + ROUND),
+			] {
+				let square = egui::Rect::from_min_size(
+					egui::pos2(corner, bottom - ROUND),
+					egui::vec2(ROUND, ROUND),
+				);
+				painter.rect_filled(square, 0.0, BASE);
+				// Clipped to the square: the full circle would reach into the neighbour.
+				painter.with_clip_rect(square).circle_filled(
+					egui::pos2(centre, bottom - ROUND),
+					ROUND,
+					MANTLE,
+				);
+			}
+		}
 		let mut hovered = None;
 		for (index, (page, icon, label)) in PAGES.into_iter().enumerate() {
 			let rect = tab_rect(index);
@@ -278,38 +312,8 @@ impl App {
 			}
 			if response.hovered() && !selected {
 				hovered = Some(index);
-				// Inset past a selected neighbour's outward curve, which reaches ROUND into this tab.
-				painter.rect_filled(rect.shrink2(egui::vec2(ROUND + 2.0, 5.0)), 7.0, SURFACE0);
-			}
-			if selected {
-				let bottom = rect.bottom();
-				painter.rect_filled(
-					rect,
-					egui::CornerRadius {
-						nw: ROUND as u8,
-						ne: ROUND as u8,
-						sw: 0,
-						se: 0,
-					},
-					BASE,
-				);
-				// Inverted corners: fill a square beside the tab, then carve it with the strip colour.
-				for (corner, centre) in [
-					(rect.left() - ROUND, rect.left() - ROUND),
-					(rect.right(), rect.right() + ROUND),
-				] {
-					let square = egui::Rect::from_min_size(
-						egui::pos2(corner, bottom - ROUND),
-						egui::vec2(ROUND, ROUND),
-					);
-					painter.rect_filled(square, 0.0, BASE);
-					// Clipped to the square: the full circle would erase the neighbour's hover fill.
-					painter.with_clip_rect(square).circle_filled(
-						egui::pos2(centre, bottom - ROUND),
-						ROUND,
-						MANTLE,
-					);
-				}
+				// An even inset stays inside a selected neighbour's carved-out curve.
+				painter.rect_filled(rect.shrink(HOVER_INSET), 7.0, SURFACE0);
 			}
 			let color = if selected { TEXT } else { SUBTEXT };
 			let icon_size = 16.0;
