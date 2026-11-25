@@ -33,13 +33,14 @@ use config::Config;
 
 /// Default window size, also used for the WayVR panel. Wide enough for the header
 /// tabs to show both icons and labels beside the logo and primary button.
-const WINDOW_SIZE: [f32; 2] = [1000.0, 780.0];
+const WINDOW_SIZE: [f32; 2] = [1080.0, 780.0];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
 	Live,
 	Recording,
 	Output,
+	Jarvis,
 	Downloads,
 	Compute,
 }
@@ -603,6 +604,7 @@ impl App {
 			settings.base_url.clone_from(&self.config.jarvis_base_url);
 			settings.model.clone_from(&self.config.jarvis_model);
 			settings.nitro = self.config.jarvis_nitro;
+			settings.web_search = self.config.jarvis_web_search;
 			settings.key.clone_from(&self.jarvis_key);
 		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {

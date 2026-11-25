@@ -101,6 +101,7 @@ impl App {
 								Page::Output => self.output_view(ui),
 								Page::Downloads => self.downloads_view(ui),
 								Page::Compute => self.compute_view(ui),
+								Page::Jarvis => self.jarvis_view(ui),
 							}
 						});
 					});
@@ -238,10 +239,11 @@ impl App {
 
 	/// Page tabs; the selected one shares the page's fill and flows into it.
 	fn tabs(&mut self, ui: &mut egui::Ui, width: f32) {
-		const PAGES: [(Page, Lucide, &str); 5] = [
+		const PAGES: [(Page, Lucide, &str); 6] = [
 			(Page::Live, Lucide::Activity, "Live"),
 			(Page::Recording, Lucide::Mic, "Recording"),
 			(Page::Output, Lucide::MessageSquareText, "Output"),
+			(Page::Jarvis, Lucide::Sparkles, "Jarvis"),
 			(Page::Compute, Lucide::Cpu, "Compute"),
 			(Page::Downloads, Lucide::Download, "Downloads"),
 		];
@@ -986,7 +988,6 @@ impl App {
 				"Select at least one output to start listening.",
 			);
 		}
-		self.jarvis_card(ui);
 		ui.add_space(12.0);
 		ui.label(RichText::new("FONT PREVIEW").small().color(OVERLAY0));
 		let heard = self.heard.lock().unwrap().clone();
@@ -1069,6 +1070,15 @@ impl App {
 			let _ = tx.send(poibox_jarvis::models(&settings).map_err(|e| format!("{e:#}")));
 			ctx.request_repaint();
 		});
+	}
+
+	fn jarvis_view(&mut self, ui: &mut egui::Ui) {
+		heading(
+			ui,
+			"Jarvis",
+			"Ask a voice assistant by starting a sentence with \"Jarvis\".",
+		);
+		self.jarvis_card(ui);
 	}
 
 	fn jarvis_card(&mut self, ui: &mut egui::Ui) {
@@ -1176,6 +1186,20 @@ impl App {
 			ui.checkbox(
 				&mut self.config.jarvis_nitro,
 				"Nitro routing (OpenRouter: fastest provider)",
+			);
+			let openrouter = poibox_jarvis::is_openrouter(&self.config.jarvis_base_url);
+			ui.add_enabled(
+				openrouter,
+				egui::Checkbox::new(&mut self.config.jarvis_web_search, "Web search"),
+			);
+			ui.label(
+				RichText::new(if openrouter {
+					"Lets Jarvis look up current information. OpenRouter charges a small fee per search."
+				} else {
+					"Web search is available when the base URL is OpenRouter."
+				})
+				.small()
+				.weak(),
 			);
 			let status = self.jarvis_status.lock().unwrap().clone();
 			if !status.is_empty() {

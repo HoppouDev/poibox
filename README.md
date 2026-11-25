@@ -315,15 +315,16 @@ The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
 ## Jarvis assistant
 
-**Output → Jarvis assistant** answers sentences that start with "Jarvis", such
-as "Jarvis, how far is the Moon?". The answer is kept very short, spoken with
-your voice output when speech synthesis is on and sent to the chatbox as
-"Jarvis: …". It works with any OpenAI-compatible API: set the **API base URL**
-(OpenRouter by default) and an **API key**, which is stored only in
-`jarvis.key` beside your poibox settings, readable by you alone. Choose the
-**Model** from the searchable list the API provides (Claude Haiku 5.5 by
-default); its context and output limits are shown and the output limit is
-respected. **Nitro routing** asks OpenRouter for its fastest provider.
+The **Jarvis** tab answers sentences that start with "Jarvis", such as "Jarvis,
+how far is the Moon?". The answer is kept very short, spoken with your voice
+output when speech synthesis is on and sent to the chatbox as "Jarvis: …". It
+works with any OpenAI-compatible API: set the **API base URL** (OpenRouter by
+default) and an **API key**, which is stored only in `jarvis.key` beside your
+poibox settings, readable by you alone. Choose the **Model** from the searchable
+list the API provides (Claude Haiku 5.5 by default); its context and output
+limits are shown and the output limit is respected. **Nitro routing** asks
+OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
+Jarvis look up current information; OpenRouter charges a small fee per search.
 
 ## WayVR panel (Linux)
 
