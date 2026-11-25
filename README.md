@@ -325,7 +325,8 @@ poibox settings, readable by you alone. Choose the **Model** from the searchable
 list the API provides (Claude Haiku 5.5 by default); its context and output
 limits are shown and the output limit is respected. **Nitro routing** asks
 OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
-Jarvis look up current information; OpenRouter charges a small fee per search.
+Jarvis look up current information, only when a question needs it;
+OpenRouter charges a small fee per search.
 **Read web pages** lets Jarvis open a public page when it needs the full text;
 it needs a model that supports tool calls, and local or private network
 addresses are never read. **Avatar and OSC control** lets Jarvis read your
