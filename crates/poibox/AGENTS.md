@@ -116,9 +116,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Page tabs are painted in `tabs()`: the selected tab is filled with the page's
   `BASE`, with top corners rounded and inverted bottom corners (a `BASE` square
   carved by a `MANTLE` circle), so it joins the page. The navigation panel has
-  no separator line or bottom margin for that join. Below 112 px per tab only
-  icons show, with hover labels. `card()` lays content out top-down because
-  `columns` justify their layout, which also justified wrapped text.
+  no separator line or bottom margin for that join. One header row holds the
+  logo and name, the tabs and the primary action (icon-only under 620 px, where
+  the name hides). Tabs show icon and label, then labels alone, then icons with
+  hover labels, depending on whether the widest label fits. `card()` lays
+  content out top-down because `columns` justify their layout, which also
+  justified wrapped text.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
   warns about every odd mDNS record on the network.
   Source-tree statistics are debug-only; shipped packages never scan the

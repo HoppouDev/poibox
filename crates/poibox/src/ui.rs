@@ -11,6 +11,9 @@ use crate::theme::{
 	BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SUBTEXT, SURFACE0, TEXT,
 };
 
+/// Height of the header row: page tabs and the primary action.
+const TAB_HEIGHT: f32 = 38.0;
+
 impl App {
 	pub(super) fn render(&mut self, ui: &mut egui::Ui) {
 		egui::Panel::top("navigation")
@@ -19,7 +22,7 @@ impl App {
 			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin {
 				left: 18,
 				right: 18,
-				top: 16,
+				top: 10,
 				bottom: 0,
 			}))
 			.show(ui, |ui| self.navigation(ui));
@@ -110,37 +113,32 @@ impl App {
 	}
 
 	fn navigation(&mut self, ui: &mut egui::Ui) {
-		let brand = |ui: &mut egui::Ui| {
-			ui.horizontal(|ui| {
-				ui.add(Lucide::AudioLines.size(30.0).color(MAUVE));
-				ui.vertical(|ui| {
-					ui.label(RichText::new("poibox").size(24.0).strong());
-					ui.label(RichText::new("Speech for VRChat").small().weak());
-				});
-			});
-		};
-		if ui.available_width() >= 620.0 {
-			ui.horizontal(|ui| {
-				brand(ui);
-				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-					ui.allocate_ui_with_layout(
-						egui::vec2(210.0, 44.0),
-						egui::Layout::top_down(egui::Align::Min),
-						|ui| self.power_button(ui),
-					);
-				});
-			});
-		} else {
-			brand(ui);
-			ui.add_space(6.0);
-			self.power_button(ui);
-		}
-		ui.add_space(14.0);
-		self.tabs(ui);
+		// Tabs and the primary action share one row; narrow windows get an icon button.
+		let compact = ui.available_width() < 620.0;
+		let button = if compact { 44.0 } else { 200.0 };
+		ui.horizontal(|ui| {
+			// The full row height up front, so the brand centres on the tabs added after it.
+			ui.set_min_height(TAB_HEIGHT);
+			ui.spacing_mut().item_spacing.x = 12.0;
+			ui.add(Lucide::AudioLines.size(22.0).color(MAUVE));
+			if !compact {
+				ui.label(RichText::new("poibox").size(18.0).strong());
+			}
+			self.tabs(ui, ui.available_width() - button - 12.0);
+			ui.allocate_ui_with_layout(
+				egui::vec2(button, TAB_HEIGHT),
+				egui::Layout::top_down_justified(egui::Align::Center),
+				|ui| {
+					// Centre the 32 px button on the tab row.
+					ui.add_space((TAB_HEIGHT - 32.0) / 2.0);
+					self.power_button(ui, compact);
+				},
+			);
+		});
 	}
 
 	/// Page tabs; the selected one shares the page's fill and flows into it.
-	fn tabs(&mut self, ui: &mut egui::Ui) {
+	fn tabs(&mut self, ui: &mut egui::Ui, width: f32) {
 		const PAGES: [(Page, Lucide, &str); 5] = [
 			(Page::Live, Lucide::Activity, "Live"),
 			(Page::Recording, Lucide::Mic, "Recording"),
@@ -148,15 +146,23 @@ impl App {
 			(Page::Compute, Lucide::Cpu, "Compute"),
 			(Page::Downloads, Lucide::Download, "Downloads"),
 		];
-		const HEIGHT: f32 = 38.0;
+		const HEIGHT: f32 = TAB_HEIGHT;
 		const ROUND: f32 = 10.0;
-		let (strip, _) = ui.allocate_exact_size(
-			egui::vec2(ui.available_width(), HEIGHT),
-			egui::Sense::hover(),
-		);
+		let (strip, _) = ui.allocate_exact_size(egui::vec2(width, HEIGHT), egui::Sense::hover());
 		// Leave room for the selected tab's outward curves at both ends.
 		let width = ((strip.width() - 2.0 * ROUND) / PAGES.len() as f32).min(168.0);
-		let compact = width < 112.0;
+		// Icon and label; then the label alone; icons only once no label fits.
+		let widest = PAGES
+			.iter()
+			.map(|(_, _, label)| {
+				ui.painter()
+					.layout_no_wrap((*label).to_owned(), egui::FontId::proportional(14.0), TEXT)
+					.size()
+					.x
+			})
+			.fold(0.0, f32::max);
+		let compact = width < widest + 24.0;
+		let show_icons = compact || width >= widest + 16.0 + 8.0 + 24.0;
 		let painter = ui.painter_at(strip.expand2(egui::vec2(ROUND, 0.0)));
 		let tab_rect = |index: usize| {
 			egui::Rect::from_min_size(
@@ -221,19 +227,27 @@ impl App {
 					color,
 				)
 			});
-			let content = icon_size + galley.as_ref().map_or(0.0, |g| 8.0 + g.size().x);
+			let icon_width = if show_icons { icon_size } else { 0.0 };
+			let gap = if show_icons && galley.is_some() {
+				8.0
+			} else {
+				0.0
+			};
+			let content = icon_width + gap + galley.as_ref().map_or(0.0, |g| g.size().x);
 			let mut x = rect.center().x - content / 2.0;
-			icon.size(icon_size)
-				.color(if selected { MAUVE } else { color })
-				.image()
-				.paint_at(
-					ui,
-					egui::Rect::from_center_size(
-						egui::pos2(x + icon_size / 2.0, rect.center().y),
-						egui::vec2(icon_size, icon_size),
-					),
-				);
-			x += icon_size + 8.0;
+			if show_icons {
+				icon.size(icon_size)
+					.color(if selected { MAUVE } else { color })
+					.image()
+					.paint_at(
+						ui,
+						egui::Rect::from_center_size(
+							egui::pos2(x + icon_size / 2.0, rect.center().y),
+							egui::vec2(icon_size, icon_size),
+						),
+					);
+			}
+			x += icon_width + gap;
 			if let Some(galley) = galley {
 				let y = rect.center().y - galley.size().y / 2.0;
 				painter.galley(egui::pos2(x, y), galley, color);
@@ -256,7 +270,7 @@ impl App {
 		}
 	}
 
-	fn power_button(&mut self, ui: &mut egui::Ui) {
+	fn power_button(&mut self, ui: &mut egui::Ui, compact: bool) {
 		let running = self.running();
 		let (icon, label, color) = if self.starting.is_some() {
 			(Lucide::Square, "Cancel startup", PEACH)
@@ -271,14 +285,22 @@ impl App {
 		} else {
 			(Lucide::Mic, "Start listening", MAUVE)
 		};
-		let button = egui::Button::image_and_text(
-			icon.size(18.0).color(CRUST).image(),
-			RichText::new(label).strong().color(CRUST),
-		)
+		let image = icon.size(18.0).color(CRUST).image();
+		let button = if compact {
+			egui::Button::image(image)
+		} else {
+			egui::Button::image_and_text(image, RichText::new(label).strong().color(CRUST))
+		}
 		.fill(color)
 		.corner_radius(9)
-		.min_size(egui::vec2(ui.available_width(), 44.0));
-		if ui.add(button).clicked() {
+		.min_size(egui::vec2(ui.available_width(), 32.0));
+		let response = ui.add(button);
+		let response = if compact {
+			response.on_hover_text(label)
+		} else {
+			response
+		};
+		if response.clicked() {
 			if running {
 				(self.listener, self.starting) = (None, None);
 			} else {
