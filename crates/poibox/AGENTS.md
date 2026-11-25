@@ -149,8 +149,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   when launching fails; only a printed process handle (`{"user":…}`) counts as
   success. Inside WayVR a close request is cancelled and turned into a minimize,
   so the panel persists; the footer's Quit poibox sets `quit_requested`, which
-  is not intercepted. WayVR's nested display cannot see the desktop clipboard,
-  so Read aloud's Paste inside WayVR reads `wayvr.pid` from `XDG_RUNTIME_DIR`,
+  is not intercepted. WayVR's nested display cannot see the desktop clipboard.
+  Read aloud's Paste first reads WayVR's own clipboard (text copied in VR); when
+  that is empty or unavailable it reads `wayvr.pid` from `XDG_RUNTIME_DIR`,
   takes WayVR's own `WAYLAND_DISPLAY` and runs `poibox --print-clipboard`
   (handled before any GUI start) there.
 - Logging: `tracing` at INFO; `vrchat_osc::mdns::utils` is silenced because it
