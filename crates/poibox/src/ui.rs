@@ -28,7 +28,8 @@ fn brand(ui: &mut egui::Ui, compact: bool) {
 	Lucide::AudioLines.size(ICON).color(MAUVE).image().paint_at(
 		ui,
 		egui::Rect::from_center_size(
-			egui::pos2(rect.left() + ICON / 2.0, middle),
+			// 1 px lower sits optically level with the name.
+			egui::pos2(rect.left() + ICON / 2.0, middle + 1.0),
 			egui::vec2(ICON, ICON),
 		),
 	);
