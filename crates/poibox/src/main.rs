@@ -347,6 +347,8 @@ impl App {
 			self.jarvis_status.clone(),
 		);
 		let jarvis_voice = self.jarvis_voice.clone();
+		let jarvis_per_sentence = chatbox_per_sentence.clone();
+		let jarvis_spoken = spoken.clone();
 		let (jarvis_speaker, jarvis_chatbox, jarvis_send, jarvis_font) = (
 			speaker.clone(),
 			chatbox.clone(),
@@ -425,10 +427,17 @@ impl App {
 					provider,
 					input_gain_db,
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
-					move |text, is_final| {
+					move |mut text, is_final| {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;
 						}
+						if is_final
+							&& jarvis_enabled.load(Ordering::Relaxed)
+							&& let Some(corrected) = jarvis::correct_command(&text)
+						{
+							text = corrected;
+						}
+						*heard.lock().unwrap() = text.clone();
 						// Sentences follow the voice; interim text would run ahead of it, so it is skipped.
 						let per_sentence =
 							playback.is_some() && chatbox_per_sentence.load(Ordering::Relaxed);
@@ -500,6 +509,8 @@ impl App {
 							let settings = jarvis_settings.lock().unwrap().clone();
 							let heard = jarvis_heard.clone();
 							let voice = jarvis_voice.lock().unwrap().clone();
+							let (per_sentence, spoken) =
+								(jarvis_per_sentence.clone(), jarvis_spoken.clone());
 							let (speaker, chatbox, send, font, status, ctx) = (
 								jarvis_speaker.clone(),
 								jarvis_chatbox.clone(),
@@ -517,11 +528,44 @@ impl App {
 											status.lock().unwrap().clear();
 											// The preview shows the reply too, not only the question.
 											*heard.lock().unwrap() = format!("Jarvis: {answer}");
-											if let Some(speaker) = speaker.lock().unwrap().as_ref()
-											{
-												speaker.say_as(&answer, &voice);
+											let speaker = speaker.lock().unwrap();
+											let synced = speaker.is_some()
+												&& per_sentence.load(Ordering::Relaxed);
+											if let Some(speaker) = speaker.as_ref() {
+												let on_sentence = synced.then(|| {
+													let spoken = spoken.clone();
+													let (chatbox, send, font) = (
+														chatbox.clone(),
+														send.clone(),
+														font.clone(),
+													);
+													let mut message =
+														Some(format!("Jarvis: {answer}"));
+													Box::new(move |_: &str, delay, _| {
+														if let Some(message) = message.take() {
+															// Earlier speech updates are queued before this reply.
+															*spoken.lock().unwrap() =
+																spoken::Spoken::default();
+															let (send, font) =
+																(send.clone(), font.clone());
+															chatbox.set_after(
+																delay,
+																Box::new(move || {
+																	send.load(Ordering::Relaxed)
+																		.then(|| {
+																			font.lock()
+																				.unwrap()
+																				.apply(&message)
+																		})
+																}),
+															);
+														}
+													}) as poibox_tts::OnSentence
+												});
+												speaker.say_as(&answer, &voice, on_sentence);
 											}
-											if send.load(Ordering::Relaxed) {
+											if !synced && send.load(Ordering::Relaxed) {
+												*spoken.lock().unwrap() = spoken::Spoken::default();
 												let font = *font.lock().unwrap();
 												chatbox
 													.set(&font.apply(&format!("Jarvis: {answer}")));
@@ -538,7 +582,6 @@ impl App {
 								}),
 							);
 						}
-						*heard.lock().unwrap() = text;
 						ctx.request_repaint();
 					},
 					move |next| {

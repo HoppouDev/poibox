@@ -410,10 +410,11 @@ impl Speaker {
 	}
 
 	/// Like [`Self::say`] in voice `code` (empty: the current voice), leaving the
-	/// current voice for later speech.
-	pub fn say_as(&self, text: &str, code: &str) {
+	/// current voice for later speech. Reports sentences with their playback delay.
+	pub fn say_as(&self, text: &str, code: &str, on_sentence: Option<OnSentence>) {
 		let _ = self.0.send(Utterance {
 			voice: (!code.is_empty()).then(|| code.to_owned()),
+			on_sentence,
 			..Utterance::new(text)
 		});
 	}
@@ -425,6 +426,50 @@ impl Speaker {
 			code.clone_into(&mut voice);
 		}
 	}
+}
+
+#[test]
+fn alternate_voice_keeps_sentence_notifications_in_playback_order() {
+	let (tx, rx) = mpsc::channel();
+	let speaker = Speaker(tx, Arc::new(Mutex::new(DEFAULT_VOICE.to_owned())));
+	let (sent, received) = mpsc::channel();
+	let notify = |label: &'static str| {
+		let sent = sent.clone();
+		Some(Box::new(move |_: &str, delay, length| {
+			sent.send((label, delay, length)).unwrap();
+		}) as OnSentence)
+	};
+	speaker.say_as("My question.", "", notify("user"));
+	speaker.say_as("The answer.", "bm_lewis", notify("Jarvis"));
+	assert!(
+		received.try_recv().is_err(),
+		"wait for synthesis, not enqueue"
+	);
+	for (code, delay) in [(None, 0), (Some("bm_lewis"), 2)] {
+		let mut utterance = rx.recv().unwrap();
+		assert_eq!(utterance.voice.as_deref(), code);
+		utterance.on_sentence.as_mut().unwrap()(
+			&utterance.text,
+			std::time::Duration::from_secs(delay),
+			std::time::Duration::from_secs(2),
+		);
+	}
+	assert_eq!(
+		received.try_iter().collect::<Vec<_>>(),
+		vec![
+			(
+				"user",
+				std::time::Duration::ZERO,
+				std::time::Duration::from_secs(2)
+			),
+			(
+				"Jarvis",
+				std::time::Duration::from_secs(2),
+				std::time::Duration::from_secs(2)
+			),
+		]
+	);
+	assert_eq!(*speaker.1.lock().unwrap(), DEFAULT_VOICE);
 }
 
 /// British voices use the UK lexicon (and British eSpeak); the rest use the US one.

@@ -325,6 +325,30 @@ async fn send_delayed(
 	}
 }
 
+#[test]
+fn a_reply_queued_with_playback_follows_pending_user_text() {
+	let (tx, text) = watch::channel(String::new());
+	let (delayed, rx) = mpsc::unbounded_channel::<(Instant, Delayed)>();
+	let now = Instant::now();
+	// The earlier speech is still waiting when the answer becomes available.
+	delayed
+		.send((
+			now + Duration::from_millis(10),
+			Box::new(|| Some("My earlier question.".into())),
+		))
+		.unwrap();
+	delayed
+		.send((now, Box::new(|| Some("Jarvis: The answer.".into()))))
+		.unwrap();
+	drop(delayed);
+	tokio::runtime::Builder::new_current_thread()
+		.enable_time()
+		.build()
+		.unwrap()
+		.block_on(send_delayed(rx, &tx));
+	assert_eq!(*text.borrow(), "Jarvis: The answer.");
+}
+
 /// Ends when the `Chatbox` is dropped.
 async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
 	// Like text, an indicator that reached no client yet is retried briefly.

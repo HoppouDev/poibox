@@ -143,8 +143,14 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Jarvis (`poibox_jarvis`): the listener's final-text callback sends a question
   when `jarvis_enabled` and the sentence starts with "Jarvis", with a snapshot
   of `jarvis_settings` (mirrored by `sync()` from the config and the saved key).
+  Known size-command mishearings are corrected in the final text before it
+  reaches preview, chatbox or speech output; partials and ordinary text stay intact.
   Answers go to the session's `Speaker` (`say_as` with `jarvis_voice`, empty
-  for the speech voice) and, with chatbox output on, to the
+  for the speech voice). With sentence sync and voice output, the whole reply's
+  chatbox update is queued from its first sentence's playback callback, after
+  earlier speech updates, so they cannot overwrite it. The joined speech text
+  resets at that boundary. Without sentence sync or voice output it is sent
+  immediately. With chatbox output on, answers go to the
   chatbox as "Jarvis: …" (also shown in the preview, as are errors); errors show
   on its own Jarvis tab, whose card fetches the model list off the UI thread for
   its searchable dropdown. Six tabs are why `WINDOW_SIZE` is 1080 px wide:
