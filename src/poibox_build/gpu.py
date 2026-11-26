@@ -172,7 +172,7 @@ def build(jobs: int = 2, target: str | None = None) -> None:
             "-p",
             "poibox",
             # Jarvis's VR view layer, shipped beside the app (Linux only).
-            *([] if windows else ["-p", "poibox_vr_capture"]),
+            *([] if windows else ["-p", "jarvis_vr_capture"]),
             "--features",
             "poibox/gpu",
             *(["--target", target] if cross_windows else []),

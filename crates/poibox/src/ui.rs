@@ -1060,14 +1060,14 @@ impl App {
 		}
 		let (tx, rx) = std::sync::mpsc::channel();
 		self.jarvis_scan = Some(rx);
-		let settings = poibox_jarvis::Settings {
+		let settings = jarvis::Settings {
 			base_url: self.config.jarvis_base_url.clone(),
 			key: self.jarvis_key.clone(),
 			..Default::default()
 		};
 		let ctx = ctx.clone();
 		std::thread::spawn(move || {
-			let _ = tx.send(poibox_jarvis::models(&settings).map_err(|e| format!("{e:#}")));
+			let _ = tx.send(jarvis::models(&settings).map_err(|e| format!("{e:#}")));
 			ctx.request_repaint();
 		});
 	}
@@ -1125,7 +1125,7 @@ impl App {
 			ui.label("API base URL");
 			let url = ui.add(
 				egui::TextEdit::singleline(&mut self.config.jarvis_base_url)
-					.hint_text(poibox_jarvis::DEFAULT_BASE_URL)
+					.hint_text(jarvis::DEFAULT_BASE_URL)
 					.desired_width(f32::INFINITY),
 			);
 			if url.lost_focus() && url.changed() {
@@ -1140,7 +1140,7 @@ impl App {
 			);
 			if key.lost_focus() {
 				self.jarvis_key = self.jarvis_key.trim().to_owned();
-				if let Err(error) = poibox_jarvis::save_key(&self.jarvis_key) {
+				if let Err(error) = jarvis::save_key(&self.jarvis_key) {
 					*self.jarvis_status.lock().unwrap() =
 						format!("Could not save the key: {error:#}");
 				}
@@ -1211,7 +1211,7 @@ impl App {
 				&mut self.config.jarvis_nitro,
 				"Nitro routing (OpenRouter: fastest provider)",
 			);
-			let openrouter = poibox_jarvis::is_openrouter(&self.config.jarvis_base_url);
+			let openrouter = jarvis::is_openrouter(&self.config.jarvis_base_url);
 			ui.add_enabled(
 				openrouter,
 				egui::Checkbox::new(&mut self.config.jarvis_web_search, "Web search"),

@@ -52,7 +52,7 @@ def build(gpu: bool = False, jobs: int = 2) -> None:
                 "poibox",
                 # Jarvis's VR view layer, shipped beside the app (Linux only).
                 "-p",
-                "poibox_vr_capture",
+                "jarvis_vr_capture",
                 *job_args,
             ],
         )

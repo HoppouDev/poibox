@@ -3015,6 +3015,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jarvis"
+version = "0.1.0"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#dd367c9c2ece7fe86b591322b9ab49a1acf8c08c"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "dirs",
+ "image",
+ "jarvis_vr_capture",
+ "reqwest",
+ "rig-core",
+ "rig-memory",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "jarvis_vr_capture"
+version = "0.1.0"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#dd367c9c2ece7fe86b591322b9ab49a1acf8c08c"
+dependencies = [
+ "ash",
+ "openxr-sys",
+]
+
+[[package]]
 name = "jiff"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4495,15 +4523,14 @@ dependencies = [
  "eframe",
  "egui-lucide",
  "egui_extras",
+ "jarvis",
  "libc",
  "poibox_fancify",
- "poibox_jarvis",
  "poibox_osc",
  "poibox_setup",
  "poibox_stt",
  "poibox_tts",
  "poibox_vr",
- "poibox_vr_capture",
  "rfd",
  "serde",
  "sherpa-onnx",
@@ -4522,25 +4549,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "unicode_font",
-]
-
-[[package]]
-name = "poibox_jarvis"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "dirs",
- "image",
- "poibox_osc",
- "poibox_vr_capture",
- "reqwest",
- "rig-core",
- "rig-memory",
- "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -4606,14 +4614,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
-]
-
-[[package]]
-name = "poibox_vr_capture"
-version = "0.1.0"
-dependencies = [
- "ash",
- "openxr-sys",
 ]
 
 [[package]]

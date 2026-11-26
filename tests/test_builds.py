@@ -44,7 +44,7 @@ def test_build_order_and_environment(gpu: bool) -> None:
             "-p",
             "poibox",
             "-p",
-            "poibox_vr_capture",
+            "jarvis_vr_capture",
             "--jobs",
             "3",
         ],

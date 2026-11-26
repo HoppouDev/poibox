@@ -140,10 +140,11 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   status colour) that open the page controlling them: compute device (warning when
   the selected adapter is missing), recording activation/SteamVR state and
   installation progress. SteamVR panel actions sit on the right.
-- Jarvis (`poibox_jarvis`): the listener's final-text callback sends a question
-  when `jarvis_enabled` and the sentence starts with "Jarvis", with a snapshot
+- Jarvis (the `jarvis` git dependency): the listener's final-text callback
+  sends a question when `jarvis_enabled` and the sentence starts with "Jarvis".
+  `JarvisOsc` hands Jarvis the app's `Chatbox` as its `Osc`. It sends a snapshot
   of `jarvis_settings` (mirrored by `sync()` from the config and the saved key).
-  `jarvis_vr_view` (Linux) installs or removes the `poibox_vr_capture` layer
+  `jarvis_vr_view` (Linux) installs or removes the `jarvis_vr_capture` layer
   through `vr_view::apply` when its checkbox changes, and reinstalls it at
   startup so an updated build refreshes the copy VR apps load. The library is
   found beside the executable or in `../lib` (AppImage).

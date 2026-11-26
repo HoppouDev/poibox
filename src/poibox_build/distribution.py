@@ -16,7 +16,7 @@ def package(
         staging = Path(temporary) / platform
         staging.mkdir()
         shutil.copy2(build / executable, staging / executable)
-        layer = build / "libpoibox_vr_capture.so"
+        layer = build / "libjarvis_vr_capture.so"
         if platform == "linux" and layer.is_file():
             shutil.copy2(layer, staging / layer.name)
         if libraries is not None:

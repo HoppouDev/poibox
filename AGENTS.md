@@ -14,11 +14,17 @@ Each crate has its own notes:
 - [poibox_tts](crates/poibox_tts/AGENTS.md): Kokoro voice, eSpeak NG fallback
 - [poibox_osc](crates/poibox_osc/AGENTS.md): rate-limited chatbox sender
 - [poibox_vr](crates/poibox_vr/AGENTS.md): SteamVR tracking, dashboard and startup
-- [poibox_vr_capture](crates/poibox_vr_capture/AGENTS.md): OpenXR layer that
-  copies the left eye for Jarvis (Linux)
 - [poibox_fancify](crates/poibox_fancify/AGENTS.md): Unicode font conversion
-- [poibox_jarvis](crates/poibox_jarvis/AGENTS.md): Jarvis assistant on OpenAI-compatible APIs
 - [poibox_setup](crates/poibox_setup/AGENTS.md): downloads models and eSpeak NG
+
+Jarvis (the assistant and its `jarvis_vr_capture` OpenXR layer) lives in its
+own private repository, `HoppouDev/jarvis` (checked out at `../jarvis`), with
+its own notes. poibox depends on its `main` branch over SSH, pinned by
+`Cargo.lock`; `.cargo/config.toml` sets `net.git-fetch-with-cli` so cargo uses
+the system git and its keys. After pushing Jarvis, run
+`cargo update -p jarvis` here. To try unpushed Jarvis changes, add a
+`[patch."ssh://git@github.com/HoppouDev/jarvis.git"]` entry pointing at
+`../jarvis` locally, without committing it.
 
 ## Build
 

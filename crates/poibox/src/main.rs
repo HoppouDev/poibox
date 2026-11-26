@@ -24,7 +24,6 @@ mod wayvr;
 
 use eframe::egui;
 use poibox_fancify::Font;
-use poibox_jarvis as jarvis;
 use poibox_setup::{Installer, Part, Paths, State};
 use poibox_stt::Activity;
 use tracing::level_filters::LevelFilter;
@@ -159,7 +158,9 @@ impl Default for App {
 			awaiting_text: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
-			jarvis: Arc::new(jarvis::Jarvis::new(Some(chatbox.clone()))),
+			jarvis: Arc::new(jarvis::Jarvis::new(Some(Arc::new(JarvisOsc(
+				chatbox.clone(),
+			))))),
 			jarvis_settings: Arc::default(),
 			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
 			jarvis_voice: Arc::new(Mutex::new(config.jarvis_voice.clone())),
@@ -777,6 +778,30 @@ impl eframe::App for App {
 		};
 		ui.ctx().request_repaint_after(refresh);
 		self.save_when_idle(ui.input(|i| i.pointer.any_down()));
+	}
+}
+
+/// Jarvis's handle on the app's one VRChat OSC connection.
+struct JarvisOsc(Arc<poibox_osc::Chatbox>);
+
+impl jarvis::Osc for JarvisOsc {
+	fn query<'a>(&'a self, path: &'a str) -> jarvis::BoxFuture<'a, Result<String, String>> {
+		Box::pin(self.0.query(path))
+	}
+
+	fn send<'a>(
+		&'a self,
+		address: &'a str,
+		value: jarvis::OscValue,
+	) -> jarvis::BoxFuture<'a, Result<(), String>> {
+		use poibox_osc::Value;
+		let value = match value {
+			jarvis::OscValue::Bool(b) => Value::Bool(b),
+			jarvis::OscValue::Int(i) => Value::Int(i),
+			jarvis::OscValue::Float(f) => Value::Float(f),
+			jarvis::OscValue::Text(s) => Value::Text(s),
+		};
+		Box::pin(self.0.send(address, value))
 	}
 }
 

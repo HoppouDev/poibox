@@ -20,7 +20,7 @@ def test_shipping_replacement(tmp_path: Path) -> None:
         "runtime.pdb",
     ]:
         (libraries / name).write_text(name)
-    (build / "libpoibox_vr_capture.so").write_text("layer")
+    (build / "libjarvis_vr_capture.so").write_text("layer")
     for platform, name in [("linux", "poibox"), ("windows", "poibox.exe")]:
         source = build / name
         source.write_text(platform)
@@ -35,7 +35,7 @@ def test_shipping_replacement(tmp_path: Path) -> None:
             "runtime.dll",
             "libruntime.so.1",
             "WebGPU-LICENSE",
-        } | ({"libpoibox_vr_capture.so"} if platform == "linux" else set())
+        } | ({"libjarvis_vr_capture.so"} if platform == "linux" else set())
     package(tmp_path, build, "windows")
     assert {entry.name for entry in (tmp_path / "dist/windows").iterdir()} == {
         "poibox.exe"
