@@ -43,7 +43,18 @@ def build(gpu: bool = False, jobs: int = 2) -> None:
     else:
         run(
             "Linux app (CPU)",
-            ["cargo", "build", "--locked", "--release", "-p", "poibox", *job_args],
+            [
+                "cargo",
+                "build",
+                "--locked",
+                "--release",
+                "-p",
+                "poibox",
+                # Jarvis's VR view layer, shipped beside the app (Linux only).
+                "-p",
+                "poibox_vr_capture",
+                *job_args,
+            ],
         )
         target = Path(env.get("CARGO_TARGET_DIR", root / "target"))
         if not target.is_absolute():

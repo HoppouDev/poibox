@@ -10,8 +10,11 @@ license-file = "LICENSE.md"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+base64 = "0.22.1"
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 ash = { version = "0.38.0", default-features = false, features = ["loaded", "std"] }
+openxr-sys = "0.13.1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 bzip2 = "0.6.1"
 cpal = { version = "0.18.2", features = ["pipewire"] }
 dirs = "7.0.0"
@@ -53,6 +56,7 @@ poibox_setup = { path = "crates/poibox_setup" }
 poibox_stt = { path = "crates/poibox_stt" }
 poibox_tts = { path = "crates/poibox_tts" }
 poibox_vr = { path = "crates/poibox_vr" }
+poibox_vr_capture = { path = "crates/poibox_vr_capture" }
 
 # Keep useful backtraces without generating type and local-variable debug info.
 [profile.dev]

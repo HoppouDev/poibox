@@ -71,6 +71,8 @@ pub struct Config {
 	pub jarvis_memory: bool,
 	/// Kokoro voice for Jarvis's answers; empty uses the speech voice.
 	pub jarvis_voice: String,
+	/// Let Jarvis look through the left eye (Linux; installs an OpenXR layer).
+	pub jarvis_vr_view: bool,
 }
 
 impl Default for Config {
@@ -110,6 +112,7 @@ impl Default for Config {
 			jarvis_osc_tools: true,
 			jarvis_memory: true,
 			jarvis_voice: "af_jessica".into(),
+			jarvis_vr_view: false,
 		}
 	}
 }
@@ -219,6 +222,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		jarvis_osc_tools: false,
 		jarvis_memory: false,
 		jarvis_voice: "bm_lewis".into(),
+		jarvis_vr_view: true,
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);

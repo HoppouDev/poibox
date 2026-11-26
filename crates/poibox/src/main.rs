@@ -18,6 +18,8 @@ mod spoken;
 mod theme;
 mod ui;
 #[cfg(target_os = "linux")]
+mod vr_view;
+#[cfg(target_os = "linux")]
 mod wayvr;
 
 use eframe::egui;
@@ -126,6 +128,13 @@ impl Default for App {
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
 		paths.gpu = config.compute_device.is_gpu();
 		let installer = Installer::new(&paths);
+		// Refreshes the layer copy VR apps load, so an updated poibox updates it too.
+		#[cfg(target_os = "linux")]
+		if config.jarvis_vr_view
+			&& let Err(why) = vr_view::apply(true)
+		{
+			tracing::warn!("{why}");
+		}
 		// One OSC connection, shared by the chatbox and Jarvis's avatar tools.
 		let chatbox = Arc::new(poibox_osc::Chatbox::new());
 		let mut app = Self {
@@ -668,6 +677,7 @@ impl App {
 			settings.fetch_pages = self.config.jarvis_fetch_pages;
 			settings.osc_tools = self.config.jarvis_osc_tools;
 			settings.memory = self.config.jarvis_memory;
+			settings.vr_view = self.config.jarvis_vr_view;
 			settings.key.clone_from(&self.jarvis_key);
 		}
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {

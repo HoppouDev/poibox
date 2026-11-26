@@ -2947,6 +2947,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4501,6 +4503,7 @@ dependencies = [
  "poibox_stt",
  "poibox_tts",
  "poibox_vr",
+ "poibox_vr_capture",
  "rfd",
  "serde",
  "sherpa-onnx",
@@ -4526,9 +4529,12 @@ name = "poibox_jarvis"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "dirs",
+ "image",
  "poibox_osc",
+ "poibox_vr_capture",
  "reqwest",
  "rig-core",
  "rig-memory",
@@ -4600,6 +4606,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "poibox_vr_capture"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "openxr-sys",
 ]
 
 [[package]]

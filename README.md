@@ -328,6 +328,9 @@ OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
 Jarvis look up current information, only when a question needs it;
 OpenRouter charges a small fee per search.
 Jarvis can always check the date and time: yours, UTC, or at any UTC offset.
+**VR view** (Linux) lets Jarvis look through your left eye when you ask, such
+as "Jarvis, what am I looking at?". It installs a small OpenXR layer, so
+restart VRChat after turning it on; each look sends one image to the API.
 "Jarvis, inflate" and "Jarvis, deflate" make your avatar 1 m taller or
 shorter, within the world's size limits; they work instantly, with no API key.
 **Read web pages** lets Jarvis open a public page when it needs the full text;

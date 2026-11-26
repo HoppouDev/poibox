@@ -143,6 +143,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Jarvis (`poibox_jarvis`): the listener's final-text callback sends a question
   when `jarvis_enabled` and the sentence starts with "Jarvis", with a snapshot
   of `jarvis_settings` (mirrored by `sync()` from the config and the saved key).
+  `jarvis_vr_view` (Linux) installs or removes the `poibox_vr_capture` layer
+  through `vr_view::apply` when its checkbox changes, and reinstalls it at
+  startup so an updated build refreshes the copy VR apps load. The library is
+  found beside the executable or in `../lib` (AppImage).
   Known size-command mishearings are corrected in the final text before it
   reaches preview, chatbox or speech output; partials and ordinary text stay intact.
   Answers go to the session's `Speaker` (`say_as` with `jarvis_voice`, empty

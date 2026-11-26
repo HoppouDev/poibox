@@ -1241,6 +1241,29 @@ impl App {
 				.small()
 				.weak(),
 			);
+			#[cfg(target_os = "linux")]
+			{
+				if ui
+					.checkbox(&mut self.config.jarvis_vr_view, "VR view")
+					.changed()
+				{
+					*self.jarvis_status.lock().unwrap() =
+						match crate::vr_view::apply(self.config.jarvis_vr_view) {
+							Ok(()) if self.config.jarvis_vr_view => {
+								"Restart VRChat so Jarvis can see.".to_owned()
+							}
+							Ok(()) => String::new(),
+							Err(why) => why,
+						};
+				}
+				ui.label(
+					RichText::new(
+						"Lets Jarvis look through your left eye when you ask, such as \"Jarvis, what am I looking at?\". Installs a small OpenXR layer; restart VRChat after turning it on. Each look sends an image to the API.",
+					)
+					.small()
+					.weak(),
+				);
+			}
 			ui.horizontal(|ui| {
 				ui.checkbox(&mut self.config.jarvis_memory, "Remember conversations");
 				if ui.button("Forget").clicked() {

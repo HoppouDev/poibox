@@ -24,6 +24,7 @@ poibox_setup.workspace = true
 poibox_stt.workspace = true
 poibox_tts.workspace = true
 poibox_vr.workspace = true
+poibox_vr_capture.workspace = true
 rfd.workspace = true
 serde.workspace = true
 sherpa-onnx.workspace = true

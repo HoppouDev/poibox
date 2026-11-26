@@ -20,6 +20,7 @@ def test_shipping_replacement(tmp_path: Path) -> None:
         "runtime.pdb",
     ]:
         (libraries / name).write_text(name)
+    (build / "libpoibox_vr_capture.so").write_text("layer")
     for platform, name in [("linux", "poibox"), ("windows", "poibox.exe")]:
         source = build / name
         source.write_text(platform)
@@ -28,12 +29,13 @@ def test_shipping_replacement(tmp_path: Path) -> None:
         assert executable == tmp_path / "dist" / platform / name
         assert executable.read_text() == platform
         assert executable.stat().st_mode == source.stat().st_mode
+        # The VR view layer ships only on Linux.
         assert {entry.name for entry in executable.parent.iterdir()} == {
             name,
             "runtime.dll",
             "libruntime.so.1",
             "WebGPU-LICENSE",
-        }
+        } | ({"libpoibox_vr_capture.so"} if platform == "linux" else set())
     package(tmp_path, build, "windows")
     assert {entry.name for entry in (tmp_path / "dist/windows").iterdir()} == {
         "poibox.exe"

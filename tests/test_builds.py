@@ -36,7 +36,18 @@ def test_build_order_and_environment(gpu: bool) -> None:
     assert commands == [
         [*module, "gpu", "--jobs", "3"]
         if gpu
-        else ["cargo", "build", "--locked", "--release", "-p", "poibox", "--jobs", "3"],
+        else [
+            "cargo",
+            "build",
+            "--locked",
+            "--release",
+            "-p",
+            "poibox",
+            "-p",
+            "poibox_vr_capture",
+            "--jobs",
+            "3",
+        ],
         [*module, "appimage"],
         [*module, "flatpak"],
         [*module, "windows", "--jobs", "3", *(["--gpu"] if gpu else [])],
