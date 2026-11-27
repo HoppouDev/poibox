@@ -595,11 +595,11 @@ impl App {
 					speaker.say(&self.read_aloud);
 				}
 				if ui.button("Paste").clicked() {
-					#[cfg(target_os = "linux")]
-					let own = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
 					// Inside WayVR this is WayVR's own clipboard (text copied in VR); when it
 					// holds nothing, use the desktop's.
-					let pasted = match own {
+					#[cfg(target_os = "linux")]
+					let pasted = match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text())
+					{
 						Ok(text) if !text.is_empty() || !crate::wayvr::inside() => Ok(text),
 						_ if crate::wayvr::inside() => crate::wayvr::desktop_clipboard(),
 						own => own.map_err(Into::into),
