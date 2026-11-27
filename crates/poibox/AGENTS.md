@@ -140,14 +140,21 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   status colour) that open the page controlling them: compute device (warning when
   the selected adapter is missing), recording activation/SteamVR state and
   installation progress. SteamVR panel actions sit on the right.
-- Jarvis (the `jarvis` git dependency): the listener's final-text callback
-  sends a question when `jarvis_enabled` and the sentence starts with "Jarvis".
-  `JarvisOsc` hands Jarvis the app's `Chatbox` as its `Osc`. It sends a snapshot
-  of `jarvis_settings` (mirrored by `sync()` from the config and the saved key).
-  `jarvis_vr_view` (Linux) installs or removes the `jarvis_vr_capture` layer
-  through `vr_view::apply` when its checkbox changes, and reinstalls it at
-  startup so an updated build refreshes the copy VR apps load. The library is
-  found beside the executable or in `../lib` (AppImage).
+- Jarvis (the `jarvis` and `jarvis_panel` git dependencies): the Jarvis tab is
+  `jarvis_panel::JarvisPanel` (chat, actions, settings page, `jarvis.toml`),
+  drawn outside the page scroll area under a strip with poibox's own two
+  settings: `jarvis` (answer spoken questions) and `jarvis_voice`.
+  `attach_jarvis` makes the panel with the window's context (`Desktop::new`),
+  or, in WayVR panel mode, a context whose repaint requests wake the panel loop.
+  The listener's final-text callback hands `jarvis::question(text)` (wake word
+  "Jarvis" or "Hey Jarvis" removed) to the panel's `Asker`, which asks the
+  panel's own Jarvis from that thread and shows it in the chat whether or not
+  the window is drawn (it may be minimized in VR). `JarvisOsc` hands Jarvis the
+  app's `Chatbox` as its `Osc`. `sync_jarvis_layer` installs the
+  `jarvis_vr_capture` layer through `vr_view::apply` while the panel's
+  screenshot tool is on (also once at start, refreshing the copy VR apps load)
+  and removes it when off; the library is found beside the executable or in
+  `../lib` (AppImage).
   Known size-command mishearings are corrected in the final text before it
   reaches preview, chatbox or speech output; partials and ordinary text stay intact.
   Answers go to the session's `Speaker` (`say_as` with `jarvis_voice`, empty
@@ -156,9 +163,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   earlier speech updates, so they cannot overwrite it. The joined speech text
   resets at that boundary. Without sentence sync or voice output it is sent
   immediately. With chatbox output on, answers go to the
-  chatbox as "Jarvis: …" (also shown in the preview, as are errors); errors show
-  on its own Jarvis tab, whose card fetches the model list off the UI thread for
-  its searchable dropdown. Six tabs are why `WINDOW_SIZE` is 1080 px wide:
+  chatbox as "Jarvis: …" (also shown in the preview, as are errors, which the
+  panel's chat shows too). Six tabs are why `WINDOW_SIZE` is 1080 px wide:
   narrower drops the tab icons.
 - `wayvr.rs` (Linux only): `available()` looks for `wayvrctl` on PATH;
   `inside()` checks WayVR's `WAYVR_DISPLAY_AUTH`. The footer's Open in WayVR

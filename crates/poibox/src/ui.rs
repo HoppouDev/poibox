@@ -78,6 +78,10 @@ impl App {
 		egui::CentralPanel::default()
 			.frame(egui::Frame::new().fill(BASE))
 			.show(ui, |ui| {
+				// Jarvis's panel fills the page and scrolls its own chat.
+				if self.page == Page::Jarvis {
+					return self.jarvis_view(ui);
+				}
 				egui::ScrollArea::vertical()
 					.id_salt(self.page as u8)
 					.auto_shrink([false, false])
@@ -101,7 +105,7 @@ impl App {
 								Page::Output => self.output_view(ui),
 								Page::Downloads => self.downloads_view(ui),
 								Page::Compute => self.compute_view(ui),
-								Page::Jarvis => self.jarvis_view(ui),
+								Page::Jarvis => {}
 							}
 						});
 					});
@@ -1054,234 +1058,52 @@ impl App {
 	}
 
 	/// Fetches the model list from the configured base URL in the background.
-	fn scan_jarvis_models(&mut self, ctx: &egui::Context) {
-		if self.jarvis_scan.is_some() {
-			return;
-		}
-		let (tx, rx) = std::sync::mpsc::channel();
-		self.jarvis_scan = Some(rx);
-		let settings = jarvis::Settings {
-			base_url: self.config.jarvis_base_url.clone(),
-			key: self.jarvis_key.clone(),
-			..Default::default()
-		};
-		let ctx = ctx.clone();
-		std::thread::spawn(move || {
-			let _ = tx.send(jarvis::models(&settings).map_err(|e| format!("{e:#}")));
-			ctx.request_repaint();
-		});
-	}
-
+	/// The panel fills the page; above it, the two settings that are poibox's: whether
+	/// spoken sentences reach Jarvis, and the voice its answers are spoken in.
 	fn jarvis_view(&mut self, ui: &mut egui::Ui) {
-		heading(
-			ui,
-			"Jarvis",
-			"Ask a voice assistant by starting a sentence with \"Jarvis\".",
-		);
-		self.jarvis_card(ui);
-	}
-
-	fn jarvis_card(&mut self, ui: &mut egui::Ui) {
-		card(ui, Lucide::Sparkles, "Jarvis assistant", |ui| {
-			ui.checkbox(
-				&mut self.config.jarvis,
-				"Answer sentences that start with \"Jarvis\"",
-			);
-			ui.label(
-				RichText::new(
-					"Say \"Jarvis, …\". The answer is spoken with your voice output and sent to the chatbox. Works with any OpenAI-compatible API.",
-				)
-				.small()
-				.weak(),
-			);
-			if !self.config.jarvis {
-				return;
-			}
-			ui.add_space(6.0);
-			ui.label("Voice");
-			egui::ComboBox::from_id_salt("jarvis voice")
-				.selected_text(if self.config.jarvis_voice.is_empty() {
-					"Same as speech voice"
-				} else {
-					poibox_tts::voice_preset(&self.config.jarvis_voice)
-						.map_or("Unavailable voice — select another", |voice| voice.name)
-				})
-				.width(ui.available_width())
-				.show_ui(ui, |ui| {
-					ui.selectable_value(
-						&mut self.config.jarvis_voice,
-						String::new(),
-						"Same as speech voice",
-					);
-					for voice in poibox_tts::VOICES {
-						ui.selectable_value(
-							&mut self.config.jarvis_voice,
-							voice.code.to_owned(),
-							voice.name,
-						);
-					}
-				});
-			ui.add_space(6.0);
-			ui.label("API base URL");
-			let url = ui.add(
-				egui::TextEdit::singleline(&mut self.config.jarvis_base_url)
-					.hint_text(jarvis::DEFAULT_BASE_URL)
-					.desired_width(f32::INFINITY),
-			);
-			if url.lost_focus() && url.changed() {
-				self.jarvis_models.clear();
-			}
-			ui.label("API key");
-			let key = ui.add(
-				egui::TextEdit::singleline(&mut self.jarvis_key)
-					.password(true)
-					.hint_text("Stored only on this computer")
-					.desired_width(f32::INFINITY),
-			);
-			if key.lost_focus() {
-				self.jarvis_key = self.jarvis_key.trim().to_owned();
-				if let Err(error) = jarvis::save_key(&self.jarvis_key) {
-					*self.jarvis_status.lock().unwrap() =
-						format!("Could not save the key: {error:#}");
-				}
-			}
-			ui.label("Model");
-			if self.jarvis_models.is_empty() && self.jarvis_scan.is_none() {
-				self.scan_jarvis_models(ui.ctx());
-			}
-			ui.horizontal(|ui| {
-				let width = ui.available_width() - 90.0;
-				egui::ComboBox::from_id_salt("jarvis model")
-					.selected_text(&self.config.jarvis_model)
-					.width(width)
-					.truncate()
-					.show_ui(ui, |ui| {
-						ui.add(
-							egui::TextEdit::singleline(&mut self.jarvis_search)
-								.hint_text("Search models…")
-								.desired_width(f32::INFINITY),
-						)
-						.request_focus();
-						let search = self.jarvis_search.to_lowercase();
-						egui::ScrollArea::vertical()
-							.max_height(320.0)
-							.show(ui, |ui| {
-								for model in self
-									.jarvis_models
-									.iter()
-									.filter(|model| model.id.to_lowercase().contains(&search))
-								{
-									ui.selectable_value(
-										&mut self.config.jarvis_model,
-										model.id.clone(),
-										&model.id,
-									);
-								}
-							});
-						if self.jarvis_scan.is_some() {
-							ui.label("Loading models…");
-						}
-					});
-				if ui
-					.add_enabled(self.jarvis_scan.is_none(), egui::Button::new("Refresh"))
-					.clicked()
-				{
-					self.scan_jarvis_models(ui.ctx());
-				}
-			});
-			if let Some(model) = self
-				.jarvis_models
-				.iter()
-				.find(|model| model.id == self.config.jarvis_model)
-			{
-				let limit = |tokens: Option<u32>| {
-					tokens.map_or("unknown".to_owned(), |t| format!("{t} tokens"))
-				};
-				ui.label(
-					RichText::new(format!(
-						"Context {} · output up to {}",
-						limit(model.context),
-						limit(model.max_output)
-					))
-					.small()
-					.weak(),
-				);
-			}
-			ui.checkbox(
-				&mut self.config.jarvis_nitro,
-				"Nitro routing (OpenRouter: fastest provider)",
-			);
-			let openrouter = jarvis::is_openrouter(&self.config.jarvis_base_url);
-			ui.add_enabled(
-				openrouter,
-				egui::Checkbox::new(&mut self.config.jarvis_web_search, "Web search"),
-			);
-			ui.label(
-				RichText::new(if openrouter {
-					"Lets Jarvis look up current information. OpenRouter charges a small fee per search."
-				} else {
-					"Web search is available when the base URL is OpenRouter."
-				})
-				.small()
-				.weak(),
-			);
-			ui.checkbox(&mut self.config.jarvis_fetch_pages, "Read web pages");
-			ui.label(
-				RichText::new(
-					"Lets Jarvis open a public page when it needs the full text. Needs a model with tool calls; local and private network addresses are never read.",
-				)
-				.small()
-				.weak(),
-			);
-			ui.checkbox(&mut self.config.jarvis_osc_tools, "Avatar and OSC control");
-			ui.label(
-				RichText::new(
-					"Lets Jarvis read your avatar parameters over OSCQuery and change them or send other VRChat OSC messages when you ask, such as \"Jarvis, turn on my hat\".",
-				)
-				.small()
-				.weak(),
-			);
-			#[cfg(target_os = "linux")]
-			{
-				if ui
-					.checkbox(&mut self.config.jarvis_vr_view, "VR view")
-					.changed()
-				{
-					*self.jarvis_status.lock().unwrap() =
-						match crate::vr_view::apply(self.config.jarvis_vr_view) {
-							Ok(()) if self.config.jarvis_vr_view => {
-								"Restart VRChat so Jarvis can see.".to_owned()
-							}
-							Ok(()) => String::new(),
-							Err(why) => why,
-						};
-				}
-				ui.label(
-					RichText::new(
-						"Lets Jarvis look through your left eye when you ask, such as \"Jarvis, what am I looking at?\". Installs a small OpenXR layer; restart VRChat after turning it on. Each look sends an image to the API.",
+		egui::Panel::top("jarvis voice")
+			.show_separator_line(false)
+			.frame(egui::Frame::new().fill(MANTLE).inner_margin(egui::Margin::symmetric(16, 8)))
+			.show(ui, |ui| {
+				ui.horizontal(|ui| {
+					ui.checkbox(
+						&mut self.config.jarvis,
+						"Answer \"Jarvis, …\" and \"Hey Jarvis, …\"",
 					)
-					.small()
-					.weak(),
-				);
-			}
-			ui.horizontal(|ui| {
-				ui.checkbox(&mut self.config.jarvis_memory, "Remember conversations");
-				if ui.button("Forget").clicked() {
-					self.jarvis.forget();
+					.on_hover_text(
+						"Spoken sentences that start with the wake word go to Jarvis, without it. Answers are spoken and sent to the chatbox.",
+					);
+					ui.add_space(12.0);
+					ui.label("Voice");
+					egui::ComboBox::from_id_salt("jarvis voice")
+						.selected_text(if self.config.jarvis_voice.is_empty() {
+							"Same as speech voice"
+						} else {
+							poibox_tts::voice_preset(&self.config.jarvis_voice)
+								.map_or("Unavailable voice — select another", |voice| voice.name)
+						})
+						.show_ui(ui, |ui| {
+							ui.selectable_value(
+								&mut self.config.jarvis_voice,
+								String::new(),
+								"Same as speech voice",
+							);
+							for voice in poibox_tts::VOICES {
+								ui.selectable_value(
+									&mut self.config.jarvis_voice,
+									voice.code.to_owned(),
+									voice.name,
+								);
+							}
+						});
+				});
+				if !self.jarvis_status.is_empty() {
+					ui.label(RichText::new(&self.jarvis_status).small().color(PEACH));
 				}
 			});
-			ui.label(
-				RichText::new(
-					"Keeps what you've told Jarvis between runs, saved on this computer. Older exchanges are summarized as it grows. Forget clears it.",
-				)
-				.small()
-				.weak(),
-			);
-			let status = self.jarvis_status.lock().unwrap().clone();
-			if !status.is_empty() {
-				ui.label(RichText::new(status).small().color(PEACH));
-			}
-		});
+		if let Some(panel) = &mut self.jarvis_panel {
+			panel.ui(ui);
+		}
 	}
 
 	fn voice_card(&mut self, ui: &mut egui::Ui) {

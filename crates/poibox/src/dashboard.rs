@@ -18,6 +18,7 @@ pub(super) struct Desktop {
 
 impl Desktop {
 	pub(super) fn new(mut app: App, creator: &eframe::CreationContext<'_>) -> Self {
+		app.attach_jarvis(&creator.egui_ctx);
 		let running = Arc::new(AtomicBool::new(true));
 		let hand = app.hand.clone();
 		let graphics = creator.wgpu_render_state.clone();
@@ -95,6 +96,11 @@ pub(super) fn run_panel_only() -> anyhow::Result<()> {
 	app.sync();
 	let wake = std::thread::current();
 	app.hand.panel().set_repaint_callback(move || wake.unpark());
+	// Jarvis's repaints (answers, actions) wake this loop as panel events do.
+	let jarvis_wake = std::thread::current();
+	let jarvis_context = egui::Context::default();
+	jarvis_context.set_request_repaint_callback(move |_| jarvis_wake.unpark());
+	app.attach_jarvis(&jarvis_context);
 	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
 	let mut graphics = None;
 	let mut clipboard = None;

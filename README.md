@@ -315,37 +315,25 @@ The panel-only app exits when SteamVR shuts down or you select **Close poibox**.
 
 ## Jarvis assistant
 
-The **Jarvis** tab answers sentences that start with "Jarvis", such as "Jarvis,
-how far is the Moon?". The answer is kept very short, spoken with your voice
-output when speech synthesis is on (in its own **Voice**, Jessica by default, or
-the speech voice) and sent to the chatbox as "Jarvis: …". It
-works with any OpenAI-compatible API: set the **API base URL** (OpenRouter by
-default) and an **API key**, which is stored only in `jarvis.key` beside your
-poibox settings, readable by you alone. Choose the **Model** from the searchable
-list the API provides (Claude Haiku 5.5 by default); its context and output
-limits are shown and the output limit is respected. **Nitro routing** asks
-OpenRouter for its fastest provider. **Web search** (OpenRouter only) lets
-Jarvis look up current information, only when a question needs it;
-OpenRouter charges a small fee per search.
-Jarvis can always check the date and time: yours, UTC, or at any UTC offset.
-**VR view** (Linux) lets Jarvis look through your left eye when you ask, such
-as "Jarvis, what am I looking at?". It installs a small OpenXR layer, so
-restart VRChat after turning it on; each look sends one image to the API.
+Start a sentence with "Jarvis" or "Hey Jarvis", such as "Hey Jarvis, how far
+is the Moon?", and Jarvis answers the rest of it in one short sentence. The
+answer is spoken when speech synthesis is on (in Jarvis's own **Voice**,
+Jessica by default, or the speech voice) and sent to the chatbox as
+"Jarvis: …". Turn this on and pick the voice at the top of the **Jarvis** tab.
+
+The rest of the tab is Jarvis's own chat: you can type questions there too,
+and each answer shows the actions Jarvis took for it. Its settings page holds
+the API (any OpenAI-compatible one; OpenRouter by default), the key, the
+model and thinking level, and its tools: web search, reading pages, avatar and
+OSC control, screenshots, VRChat and VRCX lookups, and memory. Settings are
+saved in `jarvis.toml` beside poibox's, and the key in `jarvis.key`, readable
+by you alone.
+
 "Jarvis, inflate" and "Jarvis, deflate" make your avatar 1 m taller or
 shorter, within the world's size limits; they work instantly, with no API key.
-**Read web pages** lets Jarvis open a public page when it needs the full text;
-it needs a model that supports tool calls, and local or private network
-addresses are never read. **Avatar and OSC control** lets Jarvis read your
-avatar parameters over OSCQuery and change them, or send other VRChat OSC
-messages, when you ask ("Jarvis, turn on my hat"). Answers are always plain
-sentences: links, citations, lists, markdown and emoji are removed. It never
-changes VRCFury tracking-control or version parameters.
-
-**Remember conversations** keeps what you've told Jarvis between runs, saved
-in poibox's data folder and readable by you alone; as it grows, older
-exchanges are summarized. **Forget** clears it. Requests through OpenRouter
-ask for prompt caching, so the repeated instructions and conversation cost
-less.
+With the **screenshot** tool on, Jarvis can look at what you see: on Linux,
+poibox installs a small OpenXR layer for your left eye in VR, so restart
+VRChat after turning it on. Each look sends one image to the API.
 
 ## WayVR panel (Linux)
 

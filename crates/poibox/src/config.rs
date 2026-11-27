@@ -54,25 +54,11 @@ pub struct Config {
 	pub output_device: String,
 	/// Folder of "poi" samples played instead of speaking a lone "poi"; empty disables it.
 	pub poi_sound_folder: String,
-	/// Answer sentences starting with "Jarvis" through an OpenAI-compatible chat API.
+	/// Answer spoken sentences starting with "Jarvis" or "Hey Jarvis". Jarvis's own
+	/// settings live in `jarvis.toml`, on its panel's settings page.
 	pub jarvis: bool,
-	/// OpenAI-compatible API root, such as OpenRouter's. The key is stored separately.
-	pub jarvis_base_url: String,
-	pub jarvis_model: String,
-	/// OpenRouter's throughput-first routing (`:nitro`).
-	pub jarvis_nitro: bool,
-	/// OpenRouter's web search for Jarvis (charged per search by OpenRouter).
-	pub jarvis_web_search: bool,
-	/// Let Jarvis read public web pages through a tool call.
-	pub jarvis_fetch_pages: bool,
-	/// Let Jarvis read and set avatar parameters and other VRChat OSC values.
-	pub jarvis_osc_tools: bool,
-	/// Keep Jarvis's conversation between runs (summarized as it grows).
-	pub jarvis_memory: bool,
 	/// Kokoro voice for Jarvis's answers; empty uses the speech voice.
 	pub jarvis_voice: String,
-	/// Let Jarvis look through the left eye (Linux; installs an OpenXR layer).
-	pub jarvis_vr_view: bool,
 }
 
 impl Default for Config {
@@ -104,15 +90,7 @@ impl Default for Config {
 			output_device: String::new(),
 			poi_sound_folder: String::new(),
 			jarvis: false,
-			jarvis_base_url: jarvis::DEFAULT_BASE_URL.into(),
-			jarvis_model: jarvis::DEFAULT_MODEL.into(),
-			jarvis_nitro: true,
-			jarvis_web_search: true,
-			jarvis_fetch_pages: true,
-			jarvis_osc_tools: true,
-			jarvis_memory: true,
 			jarvis_voice: "af_jessica".into(),
-			jarvis_vr_view: false,
 		}
 	}
 }
@@ -214,15 +192,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 		output_device: "Playback device".into(),
 		poi_sound_folder: "/poi sounds".into(),
 		jarvis: true,
-		jarvis_base_url: "http://localhost:8080/v1".into(),
-		jarvis_model: "local".into(),
-		jarvis_nitro: false,
-		jarvis_web_search: false,
-		jarvis_fetch_pages: false,
-		jarvis_osc_tools: false,
-		jarvis_memory: false,
 		jarvis_voice: "bm_lewis".into(),
-		jarvis_vr_view: true,
 	};
 	let text = toml::to_string(&config).unwrap();
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);

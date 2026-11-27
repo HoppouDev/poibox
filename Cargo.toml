@@ -17,7 +17,9 @@ cpal = { version = "0.18.2", features = ["pipewire"] }
 dirs = "7.0.0"
 eframe = "0.37.0"
 egui-lucide = "0.2.0"
-egui_extras = { version = "0.37.0", features = ["svg"] }
+# `image`: Jarvis's panel shows screenshots as JPEGs (decoder from the image crate).
+egui_extras = { version = "0.37.0", features = ["svg", "image"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 half = "2.7.1"
 libloading = "0.8.9"
 libc = "0.2.191"
@@ -44,6 +46,7 @@ vrchat_osc = "3.0.0"
 windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
 # Private: fetched with the system git and its SSH keys (.cargo/config.toml).
 jarvis = { git = "ssh://git@github.com/HoppouDev/jarvis.git", branch = "main" }
+jarvis_panel = { git = "ssh://git@github.com/HoppouDev/jarvis.git", branch = "main" }
 poibox_fancify = { path = "crates/poibox_fancify" }
 poibox_osc = { path = "crates/poibox_osc" }
 poibox_setup = { path = "crates/poibox_setup" }

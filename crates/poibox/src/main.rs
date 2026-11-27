@@ -88,19 +88,18 @@ struct App {
 	awaiting_text: Arc<AtomicUsize>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
-	jarvis: Arc<jarvis::Jarvis>,
-	/// Mirrored from the config and the saved key by `sync()`; snapshot per question.
-	jarvis_settings: Arc<Mutex<jarvis::Settings>>,
+	/// The Jarvis tab: the chat, its actions and Jarvis's own settings. Made with
+	/// the window's egui context (`attach_jarvis`); `None` before that.
+	jarvis_panel: Option<jarvis_panel::JarvisPanel>,
+	/// Asks spoken questions through the panel's Jarvis, from the listener thread.
+	jarvis: Option<jarvis_panel::Asker>,
+	/// Whether the screenshot layer was last installed (`Some(true)`) or removed.
+	jarvis_layer: Option<bool>,
 	jarvis_enabled: Arc<AtomicBool>,
 	/// Mirrored from the config by `sync()`; empty speaks with the speech voice.
 	jarvis_voice: Arc<Mutex<String>>,
-	/// The API key field's text (shown masked).
-	jarvis_key: String,
-	jarvis_models: Vec<jarvis::ModelInfo>,
-	jarvis_scan: Option<mpsc::Receiver<Result<Vec<jarvis::ModelInfo>, String>>>,
-	jarvis_search: String,
-	/// The last Jarvis error, shown on the Output page; empty when fine.
-	jarvis_status: Arc<Mutex<String>>,
+	/// Why the screenshot layer couldn't be installed, shown on the Jarvis tab.
+	jarvis_status: String,
 	input_level_db: f32,
 	level_updated: Instant,
 	paths: Paths,
@@ -127,13 +126,6 @@ impl Default for App {
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
 		paths.gpu = config.compute_device.is_gpu();
 		let installer = Installer::new(&paths);
-		// Refreshes the layer copy VR apps load, so an updated poibox updates it too.
-		#[cfg(target_os = "linux")]
-		if config.jarvis_vr_view
-			&& let Err(why) = vr_view::apply(true)
-		{
-			tracing::warn!("{why}");
-		}
 		// One OSC connection, shared by the chatbox and Jarvis's avatar tools.
 		let chatbox = Arc::new(poibox_osc::Chatbox::new());
 		let mut app = Self {
@@ -158,17 +150,12 @@ impl Default for App {
 			awaiting_text: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
-			jarvis: Arc::new(jarvis::Jarvis::new(Some(Arc::new(JarvisOsc(
-				chatbox.clone(),
-			))))),
-			jarvis_settings: Arc::default(),
+			jarvis_panel: None,
+			jarvis: None,
+			jarvis_layer: None,
 			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
 			jarvis_voice: Arc::new(Mutex::new(config.jarvis_voice.clone())),
-			jarvis_key: jarvis::load_key(),
-			jarvis_models: Vec::new(),
-			jarvis_scan: None,
-			jarvis_search: String::new(),
-			jarvis_status: Arc::default(),
+			jarvis_status: String::new(),
 			input_level_db: f32::NEG_INFINITY,
 			level_updated: Instant::now(),
 			config,
@@ -245,22 +232,38 @@ impl App {
 		pick(&self.outputs, &self.config.output_device)
 	}
 
+	/// Makes the Jarvis panel; its images and repaints use `ctx`.
+	fn attach_jarvis(&mut self, ctx: &egui::Context) {
+		let osc: Arc<dyn jarvis::Osc> = Arc::new(JarvisOsc(self.chatbox.clone()));
+		let panel = jarvis_panel::JarvisPanel::new(ctx, Some(osc));
+		self.jarvis = Some(panel.asker(ctx));
+		self.jarvis_panel = Some(panel);
+	}
+
+	/// Installs the screenshot layer while the panel's screenshot tool is on (at
+	/// start too, refreshing the copy VR apps load), and removes it when off.
+	fn sync_jarvis_layer(&mut self) {
+		let Some(jarvis) = &self.jarvis else { return };
+		let wanted = cfg!(target_os = "linux") && jarvis.settings().screenshot;
+		if self.jarvis_layer == Some(wanted) {
+			return;
+		}
+		self.jarvis_layer = Some(wanted);
+		#[cfg(target_os = "linux")]
+		{
+			self.jarvis_status = match vr_view::apply(wanted) {
+				Ok(()) => String::new(),
+				Err(why) => why,
+			};
+		}
+	}
+
 	fn running(&self) -> bool {
 		self.listener.is_some() || self.starting.is_some()
 	}
 
 	/// Collects initialization results and recording device errors.
 	fn poll(&mut self) {
-		if let Some(result) = self.jarvis_scan.as_ref().and_then(|rx| rx.try_recv().ok()) {
-			self.jarvis_scan = None;
-			match result {
-				Ok(models) => {
-					self.jarvis_models = models;
-					self.jarvis_status.lock().unwrap().clear();
-				}
-				Err(error) => *self.jarvis_status.lock().unwrap() = error,
-			}
-		}
 		if let Some(picked) = self.poi_picker.as_ref().and_then(|rx| rx.try_recv().ok()) {
 			self.poi_picker = None;
 			if let Some(folder) = picked {
@@ -350,12 +353,7 @@ impl App {
 		let font = self.font.clone();
 		let poi_folder = self.poi_folder.clone();
 		let speaker = self.speaker.clone();
-		let (jarvis, jarvis_settings, jarvis_enabled, jarvis_status) = (
-			self.jarvis.clone(),
-			self.jarvis_settings.clone(),
-			self.jarvis_enabled.clone(),
-			self.jarvis_status.clone(),
-		);
+		let (jarvis, jarvis_enabled) = (self.jarvis.clone(), self.jarvis_enabled.clone());
 		let jarvis_voice = self.jarvis_voice.clone();
 		let jarvis_per_sentence = chatbox_per_sentence.clone();
 		let jarvis_spoken = spoken.clone();
@@ -514,28 +512,26 @@ impl App {
 						}
 						if is_final
 							&& jarvis_enabled.load(Ordering::Relaxed)
+							&& let Some(jarvis) = &jarvis
 							&& let Some(question) = jarvis::question(&text)
 						{
-							let settings = jarvis_settings.lock().unwrap().clone();
 							let heard = jarvis_heard.clone();
 							let voice = jarvis_voice.lock().unwrap().clone();
 							let (per_sentence, spoken) =
 								(jarvis_per_sentence.clone(), jarvis_spoken.clone());
-							let (speaker, chatbox, send, font, status, ctx) = (
+							let (speaker, chatbox, send, font, ctx) = (
 								jarvis_speaker.clone(),
 								jarvis_chatbox.clone(),
 								jarvis_send.clone(),
 								jarvis_font.clone(),
-								jarvis_status.clone(),
 								ctx.clone(),
 							);
+							// The panel's chat shows the question, its actions and the answer.
 							jarvis.ask(
-								settings,
 								question,
 								Box::new(move |answer| {
 									match answer {
 										Ok(answer) => {
-											status.lock().unwrap().clear();
 											// The preview shows the reply too, not only the question.
 											*heard.lock().unwrap() = format!("Jarvis: {answer}");
 											let speaker = speaker.lock().unwrap();
@@ -582,10 +578,9 @@ impl App {
 											}
 										}
 										Err(error) => {
-											tracing::warn!("Jarvis: {error:#}");
-											*status.lock().unwrap() = format!("{error:#}");
+											tracing::warn!("Jarvis: {error}");
 											*heard.lock().unwrap() =
-												format!("Jarvis couldn't answer: {error:#}");
+												format!("Jarvis couldn't answer: {error}");
 										}
 									}
 									ctx.request_repaint();
@@ -669,18 +664,7 @@ impl App {
 			.lock()
 			.unwrap()
 			.clone_from(&self.config.jarvis_voice);
-		{
-			let mut settings = self.jarvis_settings.lock().unwrap();
-			settings.base_url.clone_from(&self.config.jarvis_base_url);
-			settings.model.clone_from(&self.config.jarvis_model);
-			settings.nitro = self.config.jarvis_nitro;
-			settings.web_search = self.config.jarvis_web_search;
-			settings.fetch_pages = self.config.jarvis_fetch_pages;
-			settings.osc_tools = self.config.jarvis_osc_tools;
-			settings.memory = self.config.jarvis_memory;
-			settings.vr_view = self.config.jarvis_vr_view;
-			settings.key.clone_from(&self.jarvis_key);
-		}
+		self.sync_jarvis_layer();
 		if let Some(speaker) = self.speaker.lock().unwrap().as_ref() {
 			speaker.set_voice(&self.config.tts_voice);
 		}
