@@ -86,8 +86,10 @@ the system git and its keys. After pushing Jarvis, run
   ONNX Runtime's public plugin API, without private provider ABI dependencies.
   The official WebGPU 0.5.0 binary and its licenses come from pinned wheel
   artifacts; no Python package is installed or needed at app runtime.
-- The helper uses sherpa's pinned CPU ONNX Runtime build, disables system
-  runtime discovery, and bundles the WebGPU plugin beside its libraries.
+- The GPU helper pins CPU ONNX Runtime 1.31.0 in the native patch, disables
+  system runtime discovery, and bundles the WebGPU plugin beside its libraries.
+  Older 1.28.2 requires serialized WebGPU operations and is unsafe for concurrent
+  STT/VAD/TTS session use and destruction. Keep a concurrency-capable runtime.
   Linux uses Vulkan; Windows uses Direct3D 12. CUDA and ROCm aren't needed.
 - Compute profiles select an explicit WebGPU adapter and disable ORT worker
   spinning. The native shim exports adapter count; the plugin profile controls

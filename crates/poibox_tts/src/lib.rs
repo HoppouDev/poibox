@@ -799,6 +799,56 @@ fn speaks_every_word() {
 }
 
 #[test]
+#[ignore = "needs the WebGPU build, a GPU and downloaded Kokoro; no audio devices"]
+fn gpu_sessions_survive_concurrent_inference_and_destruction() {
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = true;
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "webgpu".into());
+	let ready = std::sync::Barrier::new(2);
+	let load = || {
+		Voice::load(
+			&paths.voice(),
+			&paths.espeak(),
+			&provider,
+			voice_preset(DEFAULT_VOICE).unwrap(),
+		)
+		.unwrap()
+	};
+	let synthesize = |voice: &Voice| {
+		let audio = voice.generate("Hello from Hoppou.", |_, _| {}).unwrap();
+		assert!(!audio.samples().is_empty());
+		assert!(
+			audio
+				.samples()
+				.iter()
+				.all(|s| s.is_finite() && s.abs() < 1.0)
+		);
+		assert!(audio.samples().iter().any(|s| s.abs() > 0.01));
+	};
+	std::thread::scope(|scope| {
+		let inference = scope.spawn(|| {
+			let voice = load();
+			ready.wait();
+			for _ in 0..32 {
+				synthesize(&voice);
+			}
+		});
+		let teardown = scope.spawn(|| {
+			let voice = load();
+			ready.wait();
+			drop(voice);
+			for _ in 0..8 {
+				let voice = load();
+				synthesize(&voice);
+				drop(voice);
+			}
+		});
+		inference.join().unwrap();
+		teardown.join().unwrap();
+	});
+}
+
+#[test]
 #[ignore = "needs the WebGPU build, a GPU, and downloaded GPU Kokoro models"]
 fn gpu_speech_matches_cpu_levels() {
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());

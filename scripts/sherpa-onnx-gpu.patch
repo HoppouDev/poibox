@@ -110,3 +110,46 @@
 +  return *context;
 +}
 +}  // namespace sherpa_onnx
+--- a/cmake/onnxruntime-linux-x86_64.cmake
++++ b/cmake/onnxruntime-linux-x86_64.cmake
+@@ -17,2 +17,2 @@
+-set(onnxruntime_URL  "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip")
+-set(onnxruntime_HASH "SHA256=c4f8994d56191d9d2c92a961b39fe790459f2c5d155f912b239506ea31359534")
++set(onnxruntime_URL  "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.31.0/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip")
++set(onnxruntime_HASH "SHA256=afaf59e5619372e40b550b562e85dc802be0ea56859cb9ff3d823636a28f5bcc")
+@@ -24,5 +24,5 @@
+-  $ENV{HOME}/Downloads/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip
+-  ${CMAKE_SOURCE_DIR}/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip
+-  ${CMAKE_BINARY_DIR}/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip
+-  /tmp/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip
+-  /star-fj/fangjun/download/github/onnxruntime-linux-x64-glibc2_17-Release-1.28.2.zip
++  $ENV{HOME}/Downloads/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip
++  ${CMAKE_SOURCE_DIR}/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip
++  ${CMAKE_BINARY_DIR}/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip
++  /tmp/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip
++  /star-fj/fangjun/download/github/onnxruntime-linux-x64-glibc2_17-Release-1.31.0.zip
+--- a/cmake/onnxruntime-win-x64.cmake
++++ b/cmake/onnxruntime-win-x64.cmake
+@@ -23,4 +23,4 @@
+-set(ONNXRUNTIME_HASH_MT_Debug "SHA256=cb6ca3b84e39552170a806ca83c7f90d88846105e26b503d1fe587cd16111551")
+-set(ONNXRUNTIME_HASH_MT_RelWithDebInfo "SHA256=496843f700a77a85019dd0bd932b2faf3c086a862f78502a5109e41455a482a4")
+-set(ONNXRUNTIME_HASH_MT_MinSizeRel "SHA256=9edb8547a903d2f0a943f72621ff48ce64ec7f1945714b70b06959203832e86e")
+-set(ONNXRUNTIME_HASH_MT_Release "SHA256=cd7f757f7a38ce14238bc9198bee197a9430b42ec3ecadea3408dd2e832eb02e")
++set(ONNXRUNTIME_HASH_MT_Debug "SHA256=55754dfb438a5176d7ecf6384e538850e969a2a1835d45e7772f6bf232f89d59")
++set(ONNXRUNTIME_HASH_MT_RelWithDebInfo "SHA256=da4f0f197ac7148581d0ce8d21e1b0ff81e94fa7d071fe0ee2f210a9e7822aa9")
++set(ONNXRUNTIME_HASH_MT_MinSizeRel "SHA256=03f36b5bb1cf2cef278573d8be26067ae3183851063a1d531a2bc3a41d195f6e")
++set(ONNXRUNTIME_HASH_MT_Release "SHA256=2da4b547127e58f18478beccee92c2958d6b8748a65e7b8628dedaea3df700fa")
+@@ -29,4 +29,4 @@
+-set(ONNXRUNTIME_HASH_MD_Debug "SHA256=8afb2928ee97cac913be27d452c2a0898ffc13992c3c387e295e67ba0e297575")
+-set(ONNXRUNTIME_HASH_MD_RelWithDebInfo "SHA256=5176239d9bc0f61d13764d751601cd7b5b8d35d9f4e4ab914fafae8a8effc1f4")
+-set(ONNXRUNTIME_HASH_MD_MinSizeRel "SHA256=3a3bf54108956923750641874ebb7f60ad3fb74bf49b2166c6db9784524083a3")
+-set(ONNXRUNTIME_HASH_MD_Release "SHA256=cdb3c68e317db991f85504e0f0ce5959528fba2c240b6c22e93366e80b3d2d58")
++set(ONNXRUNTIME_HASH_MD_Debug "SHA256=09f675011b31c96135cfd8214e02da9df21f25cd28e158bcd4ff77df9a488c4c")
++set(ONNXRUNTIME_HASH_MD_RelWithDebInfo "SHA256=929e26b25e895d84cc1cb4eece64a53188e97497dbd9efe2c0f4fa8d2cf9ca22")
++set(ONNXRUNTIME_HASH_MD_MinSizeRel "SHA256=9a3230745fe997e38946764313d8aa3cd326903062b1f63658b863de5188098a")
++set(ONNXRUNTIME_HASH_MD_Release "SHA256=14076e3cfa720b0a43a0afbd848904d3d6d33e0881d2997c7296b47a54f3cd9d")
+@@ -42,2 +42,2 @@
+-set(onnxruntime_filename "onnxruntime-win-x64-${onnxruntime_crt}-${CMAKE_BUILD_TYPE}-1.28.2.tar.bz2")
+-set(onnxruntime_URL  "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.28.2/${onnxruntime_filename}")
++set(onnxruntime_filename "onnxruntime-win-x64-${onnxruntime_crt}-${CMAKE_BUILD_TYPE}-1.31.0.tar.bz2")
++set(onnxruntime_URL  "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.31.0/${onnxruntime_filename}")

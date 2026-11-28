@@ -38,6 +38,10 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
 - Kokoro uses the selected inference provider; eSpeak and audio resampling
   remain on CPU. `POIBOX_TEST_PROVIDER` selects the provider for the ignored
   model test (default `cpu`), including an upstream profiling config path.
+- `gpu_sessions_survive_concurrent_inference_and_destruction` repeatedly loads,
+  runs and destroys GPU Kokoro sessions while another thread synthesizes.
+  It opens no audio devices. GPU builds require the patched ONNX Runtime 1.31.0;
+  1.28.2's serialized compatibility mode is unsafe for these shared sessions.
 - The native WebGPU patch forces Kokoro's `/decoder/generator/ups.1/ConvTranspose`
   onto CPU: its stride-6 GPU kernel produces severely clipped noise on AMD.
   `gpu_speech_matches_cpu_levels` compares unclipped GPU and CPU output from
