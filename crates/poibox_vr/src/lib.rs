@@ -22,6 +22,10 @@ pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, PanelEvent};
 
 // Dashboard interfaces also exist in xrizer, but calling their stubs aborts the process.
 fn steamvr_dashboard_available(_context: &openvr::Context) -> bool {
+	native_steamvr_available()
+}
+
+fn native_steamvr_available() -> bool {
 	unsafe extern "C" {
 		fn VR_GetRuntimePath(buffer: *mut std::ffi::c_char, size: u32, required: *mut u32) -> bool;
 	}
@@ -91,6 +95,12 @@ impl HandNearHead {
 		let watcher = state.clone();
 		let worker = std::thread::spawn(move || {
 			while watcher.running.load(Ordering::Relaxed) {
+				// xrizer logs native errors on each init when no OpenXR runtime is selected.
+				#[cfg(target_os = "linux")]
+				if !native_steamvr_available() && !xr::runtime_configured() {
+					std::thread::park_timeout(Duration::from_secs(3));
+					continue;
+				}
 				// Vulkan resources must outlive OpenVR shutdown, including on reconnect.
 				let graphics = RefCell::new(None);
 				// SAFETY: only this thread uses OpenVR, and the context is dropped before re-init.
@@ -379,4 +389,17 @@ fn xrizer_tracks_without_calling_steamvr_dashboard_stubs() {
 	assert!(!startup.available);
 	assert!(!hand.panel().ready());
 	assert!(!hand.near());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs xrizer selected with no OpenXR runtime configured; opens no VR session"]
+fn waits_for_runtime_selection_without_initializing_xrizer() {
+	assert!(!native_steamvr_available());
+	assert!(!xr::runtime_configured());
+	let hand = HandNearHead::spawn(0.2, false);
+	std::thread::sleep(Duration::from_millis(3200));
+	assert!(!hand.connected());
+	assert!(!hand.near());
+	hand.stop();
 }

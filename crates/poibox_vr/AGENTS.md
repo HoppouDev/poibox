@@ -5,7 +5,13 @@ app, so it never starts SteamVR itself). Building needs CMake.
 
 - `HandNearHead::spawn(distance_m, left)` starts a thread that retries
   `openvr::init` every 3 s until SteamVR runs, then polls poses every 50 ms
-  while the panel is hidden.
+  while the panel is hidden. On Linux with an OpenXR-backed runtime, first
+  check `XR_RUNTIME_JSON` and the loader's XDG/system active-runtime manifests.
+  With none selected, wait without initializing xrizer or the OpenXR loader,
+  avoiding native error spam during desktop use. Recheck every retry so later
+  runtime selection is picked up; native SteamVR does not need this preflight.
+  `waits_for_runtime_selection_without_initializing_xrizer` verifies that idle
+  path without opening a VR session (ignored, requires this host configuration).
   `connected()`, `near()`, `set_distance()` and `set_left()` are lock-free.
 - Distance is between the HMD and the left/right controller role, in the
   standing universe. `HYSTERESIS` (10 cm) stops flicker at the edge.

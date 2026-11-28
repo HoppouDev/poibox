@@ -3,6 +3,74 @@
 use anyhow::{Context, ensure};
 use openxr as xr;
 
+/// Check loader search paths without invoking a runtime or producing native error logs.
+pub(super) fn runtime_configured() -> bool {
+	let runtime = std::env::var_os("XR_RUNTIME_JSON")
+		.filter(|value| !value.is_empty())
+		.map(std::path::PathBuf::from);
+	let home = std::env::var_os("XDG_CONFIG_HOME")
+		.map(std::path::PathBuf::from)
+		.filter(|path| path.is_absolute())
+		.or_else(|| {
+			std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
+		});
+	let dirs = std::env::var_os("XDG_CONFIG_DIRS")
+		.filter(|value| !value.is_empty())
+		.unwrap_or_else(|| "/etc/xdg".into());
+	let configs = home
+		.into_iter()
+		.chain(std::env::split_paths(&dirs).filter(|path| path.is_absolute()))
+		.chain(["/etc".into(), "/usr/local/etc".into()]);
+	runtime_configured_in(runtime.as_deref(), configs)
+}
+
+fn runtime_configured_in(
+	runtime: Option<&std::path::Path>,
+	configs: impl IntoIterator<Item = std::path::PathBuf>,
+) -> bool {
+	if let Some(runtime) = runtime {
+		return runtime.is_file();
+	}
+	let arch = match std::env::consts::ARCH {
+		"x86" => "i686",
+		"arm" => "armv7a-vfp",
+		other => other,
+	};
+	configs.into_iter().any(|config| {
+		let dir = config.join("openxr/1");
+		dir.join(format!("active_runtime.{arch}.json")).is_file()
+			|| dir.join("active_runtime.json").is_file()
+	})
+}
+
+#[test]
+fn runtime_detection_tracks_overrides_architecture_and_later_selection() {
+	let dir = std::env::temp_dir().join(format!("poibox-openxr-selection-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let runtime = dir.join("openxr/1/active_runtime.json");
+	assert!(!runtime_configured_in(None, [dir.clone()]));
+	std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+	std::fs::write(&runtime, "{}").unwrap();
+	assert!(runtime_configured_in(None, [dir.clone()]));
+	let missing = dir.join("override.json");
+	assert!(!runtime_configured_in(Some(&missing), [dir.clone()]));
+	assert!(runtime_configured_in(Some(&runtime), []));
+	std::fs::remove_file(&runtime).unwrap();
+	assert!(!runtime_configured_in(None, [dir.clone()]));
+	let arch = match std::env::consts::ARCH {
+		"x86" => "i686",
+		"arm" => "armv7a-vfp",
+		other => other,
+	};
+	std::fs::write(
+		runtime.with_file_name(format!("active_runtime.{arch}.json")),
+		"{}",
+	)
+	.unwrap();
+	assert!(runtime_configured_in(None, [dir.clone()]));
+	std::fs::remove_dir_all(dir).unwrap();
+}
+
 pub(super) struct Tracker {
 	// Fields drop in order: spaces and session before the instance.
 	running: bool,
