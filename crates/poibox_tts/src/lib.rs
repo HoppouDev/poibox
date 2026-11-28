@@ -215,6 +215,12 @@ impl Playback {
 					{
 						std::thread::sleep(std::time::Duration::from_millis(50));
 					}
+					if outputs
+						.first()
+						.is_none_or(|(_, queue, _)| Arc::strong_count(queue) <= 1)
+					{
+						return false;
+					}
 					let delay = buffered(&outputs);
 					let length =
 						std::time::Duration::from_secs_f64(chunk.len() as f64 / kokoro_rate);
@@ -237,10 +243,13 @@ impl Playback {
 						);
 					}
 					sentence_spoke.set(true);
-					if let Some(notify) = sentence_notify.borrow_mut().as_mut() {
+					if let Some(notify) = sentence_notify.borrow_mut().as_mut()
+						&& !sentence.is_empty()
+					{
 						notify(sentence, delay, length);
 					}
 					first = false;
+					true
 				});
 				if !spoke.get()
 					&& let Some(notify) = notify.borrow_mut().as_mut()
@@ -593,68 +602,75 @@ impl Voice {
 	fn generate(
 		&self,
 		text: &str,
-		mut on_chunk: impl FnMut(&[f32], &str) + 'static,
-	) -> Option<sherpa_onnx::GeneratedAudio> {
+		on_chunk: impl FnMut(&[f32], &str) -> bool + 'static,
+	) -> Option<usize> {
 		let pronunciation = Instant::now();
-		let (texts, sentences): (Vec<_>, Vec<_>) = self.phonemize(text).into_iter().unzip();
+		let sentences = self.phonemize(text);
 		let phonemize_ms = pronunciation.elapsed().as_secs_f64() * 1000.;
 		if sentences.is_empty() {
 			return None;
 		}
-		let config = GenerationConfig {
-			sid: self.preset.id,
-			speed: 1.0,
-			phoneme_codepoints: Some(sentences),
-			..GenerationConfig::default()
-		};
+		let notify = std::rc::Rc::new(std::cell::RefCell::new(on_chunk));
 		let inference = Instant::now();
-		// Kokoro generates one batch per sentence, in order.
-		let mut texts = texts.into_iter();
-		// sherpa calls this from C++ without catching panics; unwinding there aborts the app.
-		let callback = move |chunk: &[f32], _progress: f32| {
-			let sentence = texts.next().unwrap_or_default();
-			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_chunk(chunk, &sentence)))
+		let mut generated_samples = 0;
+		let failed = std::rc::Rc::new(std::cell::Cell::new(false));
+		for (sentence, phonemes) in sentences {
+			let config = GenerationConfig {
+				sid: self.preset.id,
+				speed: 1.0,
+				phoneme_codepoints: Some(vec![phonemes]),
+				..GenerationConfig::default()
+			};
+			let notify = notify.clone();
+			let callback_failed = failed.clone();
+			// sherpa's C++ callback cannot unwind into Rust.
+			let callback = move |chunk: &[f32], _progress: f32| {
+				let keep_going = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+					notify.borrow_mut()(chunk, &sentence)
+				}))
 				.inspect_err(|_| {
 					tracing::error!("speech chunk handler panicked; stopping this utterance")
 				})
-				.is_ok()
-		};
-		let audio = self.tts.generate_with_config("", &config, Some(callback));
+				.unwrap_or(false);
+				callback_failed.set(!keep_going);
+				keep_going
+			};
+			let audio = self.tts.generate_with_config("", &config, Some(callback));
+			let Some(audio) = audio else {
+				tracing::error!("Speech synthesis failed; stopping this utterance");
+				return None;
+			};
+			if failed.get() {
+				return None;
+			}
+			generated_samples += audio.samples().len();
+			// Drop each waveform here: sherpa otherwise retains the whole response.
+		}
 		let inference_ms = inference.elapsed().as_secs_f64() * 1000.;
 		tracing::info!(
 			phonemize_ms,
 			inference_ms,
-			generated_samples = audio.as_ref().map_or(0, |a| a.samples().len()),
+			generated_samples,
 			"speech model finished"
 		);
-		if audio.is_none() {
-			tracing::warn!("Speech synthesis returned no audio");
-		}
-		audio
+		Some(generated_samples)
 	}
 
 	/// Each sentence's text and Kokoro phonemes as codepoints: lexicon words first, eSpeak NG for the rest.
 	fn phonemize(&self, text: &str) -> Vec<(String, Vec<i32>)> {
 		let is_punct = |c: char| !c.is_alphanumeric() && self.tokens.contains(&c);
-		let mut sentences = Vec::new();
-		let mut sentence = String::new();
-		let mut words = Vec::new();
-		for item in text.split_whitespace() {
-			words.push(item);
+		let words = text.split_whitespace().map(|item| {
 			let core = item.trim_start_matches(is_punct);
 			let lead = &item[..item.len() - core.len()];
 			let core = core.trim_end_matches(is_punct);
 			let trail = &item[lead.len() + core.len()..];
-			if !sentence.is_empty() {
-				sentence.push(' ');
-			}
-			sentence.push_str(lead);
+			let mut phonemes = lead.to_owned();
 			if !core.is_empty() {
 				match self.lexicon.get(&core.to_lowercase()) {
-					Some(phonemes) => sentence.push_str(phonemes),
+					Some(known) => phonemes.push_str(known),
 					None => match espeak::phonemes(core, self.preset.code.starts_with('b')) {
-						Some(phonemes) => sentence.extend(
-							phonemes
+						Some(fallback) => phonemes.extend(
+							fallback
 								.chars()
 								.filter(|c| *c == ' ' || self.tokens.contains(c)),
 						),
@@ -662,24 +678,242 @@ impl Voice {
 					},
 				}
 			}
-			sentence.push_str(trail);
-			if trail.contains(['.', '!', '?']) {
-				sentences.push((
-					words.join(" "),
-					sentence.chars().map(|c| c as i32).collect(),
-				));
-				sentence.clear();
-				words.clear();
-			}
-		}
-		if !sentence.trim().is_empty() {
-			sentences.push((
-				words.join(" "),
-				sentence.chars().map(|c| c as i32).collect(),
-			));
-		}
-		sentences
+			phonemes.push_str(trail);
+			(
+				item,
+				phonemes.chars().map(|c| c as i32).collect(),
+				trail.contains(['.', '!', '?']),
+			)
+		});
+		speech_chunks(words)
 	}
+}
+
+// Bound vocoder activations even for unpunctuated speech and generated replies.
+const MAX_PHONEMES: usize = 128;
+
+fn speech_chunks<'a>(
+	words: impl IntoIterator<Item = (&'a str, Vec<i32>, bool)>,
+) -> Vec<(String, Vec<i32>)> {
+	let mut chunks = Vec::new();
+	let mut text = Vec::new();
+	let mut phonemes = Vec::new();
+	for (word, codes, ends_sentence) in words {
+		if !phonemes.is_empty() && phonemes.len() + 1 + codes.len() > MAX_PHONEMES {
+			chunks.push((text.join(" "), std::mem::take(&mut phonemes)));
+			text.clear();
+		}
+		if codes.len() > MAX_PHONEMES {
+			// Keep an oversized word's caption once, without dropping any pronunciation.
+			for (index, part) in codes.chunks(MAX_PHONEMES).enumerate() {
+				chunks.push((
+					if index == 0 {
+						word.to_owned()
+					} else {
+						String::new()
+					},
+					part.to_vec(),
+				));
+			}
+			continue;
+		}
+		if !phonemes.is_empty() {
+			phonemes.push(' ' as i32);
+		}
+		phonemes.extend(codes);
+		text.push(word);
+		if ends_sentence && !phonemes.is_empty() {
+			chunks.push((text.join(" "), std::mem::take(&mut phonemes)));
+			text.clear();
+		}
+	}
+	if !phonemes.is_empty() {
+		chunks.push((text.join(" "), phonemes));
+	}
+	chunks
+}
+
+#[test]
+fn long_speech_keeps_all_text_and_phonemes_in_bounded_chunks() {
+	let words = (0..2000).map(|_| ("word", vec!['w' as i32; 20], false));
+	let chunks = speech_chunks(words);
+	assert!(chunks.len() > 1);
+	assert_eq!(
+		chunks
+			.iter()
+			.map(|(text, _)| text.split_whitespace().count())
+			.sum::<usize>(),
+		2000
+	);
+	assert!(
+		chunks
+			.iter()
+			.all(|(_, codes)| !codes.is_empty() && codes.len() <= MAX_PHONEMES)
+	);
+	assert_eq!(
+		chunks
+			.iter()
+			.flat_map(|(_, codes)| codes)
+			.filter(|&&c| c == 'w' as i32)
+			.count(),
+		40_000
+	);
+	let chunks = speech_chunks([("巨大", vec![42; MAX_PHONEMES * 3 + 1], true)]);
+	assert_eq!(
+		chunks.iter().map(|(_, codes)| codes.len()).sum::<usize>(),
+		MAX_PHONEMES * 3 + 1
+	);
+	assert_eq!(chunks[0].0, "巨大");
+	assert!(chunks[1..].iter().all(|(text, _)| text.is_empty()));
+	assert!(chunks.iter().all(|(_, codes)| codes.len() <= MAX_PHONEMES));
+}
+
+#[cfg(test)]
+fn generated_audio(voice: &Voice, text: &str) -> Vec<f32> {
+	let samples = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+	let collected = samples.clone();
+	let count = voice
+		.generate(text, move |chunk, _| {
+			collected.borrow_mut().extend_from_slice(chunk);
+			true
+		})
+		.unwrap();
+	let samples = std::rc::Rc::try_unwrap(samples).unwrap().into_inner();
+	assert_eq!(count, samples.len());
+	samples
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn gpu_memory_bytes() -> Option<u64> {
+	let mut clients = HashMap::new();
+	for entry in std::fs::read_dir("/proc/self/fdinfo").ok()?.flatten() {
+		let Ok(info) = std::fs::read_to_string(entry.path()) else {
+			continue;
+		};
+		let client = info
+			.lines()
+			.find_map(|line| line.strip_prefix("drm-client-id:"));
+		let memory = info
+			.lines()
+			.find_map(|line| line.strip_prefix("drm-memory-vram:"));
+		if let (Some(client), Some(memory)) = (client, memory) {
+			let kib: u64 = memory.split_whitespace().next()?.parse().ok()?;
+			clients.insert(client.trim().to_owned(), kib * 1024);
+		}
+	}
+	(!clients.is_empty()).then(|| clients.values().sum())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs Kokoro and eSpeak; WebGPU checks VRAM through Linux DRM fdinfo; no audio devices"]
+fn long_responses_stream_without_retaining_gpu_memory() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let voice = Voice::load(
+		&paths.voice(),
+		&paths.espeak(),
+		&provider,
+		voice_preset(DEFAULT_VOICE).unwrap(),
+	)
+	.unwrap();
+	for _ in 0..3 {
+		assert!(voice.generate("Hello.", |_, _| true).is_some());
+	}
+	let initial = gpu_memory_bytes();
+	if paths.gpu {
+		assert!(initial.is_some(), "GPU memory accounting unavailable");
+	}
+	let mut settled = Vec::new();
+	for round in 0..4 {
+		for words in [1, 8, 20, 50, 100, 200] {
+			eprintln!(
+				"round {round}: {words} words, VRAM {:?} MiB",
+				gpu_memory_bytes().map(|n| n / 1024 / 1024)
+			);
+			let text = "water ".repeat(words);
+			let chunks = voice.phonemize(&text);
+			assert!(chunks.iter().all(|(_, codes)| codes.len() <= MAX_PHONEMES));
+			assert_eq!(
+				chunks
+					.iter()
+					.map(|(text, _)| text.split_whitespace().count())
+					.sum::<usize>(),
+				words
+			);
+			assert!(
+				voice
+					.generate(&text, |samples, _| {
+						assert!(
+							samples
+								.iter()
+								.all(|sample| sample.is_finite() && sample.abs() < 1.0)
+						);
+						true
+					})
+					.unwrap() > 0
+			);
+		}
+		// Flush deferred releases with the same short shape between rounds.
+		for _ in 0..3 {
+			voice.generate("Hello.", |_, _| true).unwrap();
+		}
+		if let Some(memory) = gpu_memory_bytes() {
+			eprintln!("round {round}: VRAM {} MiB", memory / 1024 / 1024);
+			settled.push(memory);
+		}
+	}
+	if let Some(&first) = settled.first() {
+		assert!(
+			settled
+				.iter()
+				.all(|&memory| memory <= first + 128 * 1024 * 1024),
+			"VRAM keeps growing: {settled:?}"
+		);
+		assert!(
+			*settled.last().unwrap() <= initial.unwrap() + 1024 * 1024 * 1024,
+			"retained VRAM: {initial:?} -> {settled:?}"
+		);
+	}
+	let text = "The water is clear and the weather is pleasant ".repeat(100);
+	for _ in 0..2 {
+		let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+		let captured = heard.clone();
+		assert!(
+			voice
+				.generate(&text, move |samples, text| {
+					assert!(!samples.is_empty());
+					captured.borrow_mut().push(text.to_owned());
+					true
+				})
+				.unwrap() > 0
+		);
+		assert_eq!(heard.borrow().join(" "), text.trim());
+		for _ in 0..3 {
+			voice.generate("Hello.", |_, _| true).unwrap();
+		}
+		if let Some(memory) = gpu_memory_bytes() {
+			eprintln!("after long response: VRAM {} MiB", memory / 1024 / 1024);
+			assert!(
+				memory <= initial.unwrap() + 1024 * 1024 * 1024,
+				"long response retained GPU memory: {memory}"
+			);
+		}
+	}
+
+	let callbacks = std::rc::Rc::new(std::cell::Cell::new(0));
+	let called = callbacks.clone();
+	assert!(
+		voice
+			.generate(&text, move |_, _| {
+				called.set(called.get() + 1);
+				false
+			})
+			.is_none()
+	);
+	assert_eq!(callbacks.get(), 1, "cancelled response kept generating");
+	assert!(voice.generate("Hello.", |_, _| true).is_some());
 }
 
 fn build<T>(
@@ -769,7 +1003,7 @@ fn speaks_every_word() {
 			phonemes.chars().filter(|c| c.is_alphabetic()).count() > 4,
 			"{text}"
 		);
-		assert!(voice.generate(text, |_, _| {}).is_some(), "{text}");
+		assert!(voice.generate(text, |_, _| true).is_some(), "{text}");
 	}
 	// Sentences stream separately and together form the complete waveform.
 	let chunks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -778,14 +1012,18 @@ fn speaks_every_word() {
 		.generate(text, move |chunk, sentence| {
 			collected
 				.borrow_mut()
-				.push((chunk.len(), sentence.to_owned()))
+				.push((chunk.to_vec(), sentence.to_owned()));
+			true
 		})
 		.unwrap();
 	let chunks = chunks.borrow();
 	assert!(chunks.len() > 1, "{chunks:?}");
 	assert_eq!(
-		chunks.iter().map(|(n, _)| n).sum::<usize>(),
-		audio.samples().len()
+		chunks
+			.iter()
+			.map(|(samples, _)| samples.len())
+			.sum::<usize>(),
+		audio
 	);
 	// Each chunk carries its own sentence, in order, covering every word.
 	let sentences: Vec<_> = chunks.iter().map(|(_, s)| s.as_str()).collect();
@@ -793,9 +1031,17 @@ fn speaks_every_word() {
 		sentences.join(" "),
 		text.split_whitespace().collect::<Vec<_>>().join(" ")
 	);
-	assert!(audio.samples().len() > audio.sample_rate() as usize * 3);
+	assert!(audio > voice.tts.sample_rate() as usize * 3);
+	let samples: Vec<f32> = chunks
+		.iter()
+		.flat_map(|(samples, _)| samples.iter().copied())
+		.collect();
 	let wav = std::env::temp_dir().join("kokoro.wav");
-	assert!(audio.save(&wav.to_string_lossy()));
+	assert!(sherpa_onnx::write(
+		&wav.to_string_lossy(),
+		&samples,
+		voice.tts.sample_rate()
+	));
 }
 
 #[test]
@@ -815,15 +1061,15 @@ fn gpu_sessions_survive_concurrent_inference_and_destruction() {
 		.unwrap()
 	};
 	let synthesize = |voice: &Voice| {
-		let audio = voice.generate("Hello from Hoppou.", |_, _| {}).unwrap();
-		assert!(!audio.samples().is_empty());
+		let audio = generated_audio(voice, "Hello from Hoppou.");
+		assert!(!audio.as_slice().is_empty());
 		assert!(
 			audio
-				.samples()
+				.as_slice()
 				.iter()
 				.all(|s| s.is_finite() && s.abs() < 1.0)
 		);
-		assert!(audio.samples().iter().any(|s| s.abs() > 0.01));
+		assert!(audio.as_slice().iter().any(|s| s.abs() > 0.01));
 	};
 	std::thread::scope(|scope| {
 		let inference = scope.spawn(|| {
@@ -872,24 +1118,32 @@ fn gpu_speech_matches_cpu_levels() {
 		"Hello from Hoppou.",
 		"The quick brown fox jumps over the lazy dog.",
 	] {
-		let reference = cpu.generate(text, |_, _| {}).unwrap();
-		let actual = gpu.generate(text, |_, _| {}).unwrap();
+		let reference = generated_audio(&cpu, text);
+		let actual = generated_audio(&gpu, text);
 		let rms = |samples: &[f32]| {
 			(samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64)
 				.sqrt()
 		};
 		let peak = actual
-			.samples()
+			.as_slice()
 			.iter()
 			.copied()
 			.map(f32::abs)
 			.fold(0.0, f32::max);
-		let level_ratio = rms(actual.samples()) / rms(reference.samples());
+		let level_ratio = rms(actual.as_slice()) / rms(reference.as_slice());
 		println!("{text}: peak={peak}, GPU/CPU RMS={level_ratio}");
 		let temp = std::env::temp_dir();
-		assert!(reference.save(&temp.join("poibox-cpu-speech.wav").to_string_lossy()));
-		assert!(actual.save(&temp.join("poibox-gpu-speech.wav").to_string_lossy()));
-		assert!(actual.samples().iter().all(|s| s.is_finite()), "{text}");
+		assert!(sherpa_onnx::write(
+			&temp.join("poibox-cpu-speech.wav").to_string_lossy(),
+			&reference,
+			cpu.tts.sample_rate()
+		));
+		assert!(sherpa_onnx::write(
+			&temp.join("poibox-gpu-speech.wav").to_string_lossy(),
+			&actual,
+			gpu.tts.sample_rate()
+		));
+		assert!(actual.as_slice().iter().all(|s| s.is_finite()), "{text}");
 		assert!(peak < 1.0, "clipped GPU speech: {peak}, {text}");
 		assert!(
 			(0.8..1.25).contains(&level_ratio),
@@ -928,19 +1182,17 @@ fn synthesizes_selected_english_voices() {
 		let preset = voice_preset(code).unwrap();
 		let voice = Voice::load(&paths.voice(), &paths.espeak(), &provider, preset).unwrap();
 		assert!(VOICES.iter().all(|v| v.id < voice.tts.num_speakers()));
-		let audio = voice
-			.generate("Please leave the water in the car.", |_, _| {})
-			.unwrap();
+		let audio = generated_audio(&voice, "Please leave the water in the car.");
 		assert!(
-			audio.samples().len() > audio.sample_rate() as usize / 4,
+			audio.as_slice().len() > voice.tts.sample_rate() as usize / 4,
 			"{code}"
 		);
-		assert!(audio.samples().iter().all(|s| s.is_finite()), "{code}");
-		assert!(audio.samples().iter().any(|s| s.abs() > 0.01), "{code}");
+		assert!(audio.as_slice().iter().all(|s| s.is_finite()), "{code}");
+		assert!(audio.as_slice().iter().any(|s| s.abs() > 0.01), "{code}");
 		eprintln!(
 			"{code}: {} samples at {} Hz",
-			audio.samples().len(),
-			audio.sample_rate()
+			audio.as_slice().len(),
+			voice.tts.sample_rate()
 		);
 	}
 }
@@ -960,14 +1212,14 @@ fn times_short_synthesis() {
 	.unwrap();
 	for repeat in 1..=3 {
 		let started = Instant::now();
-		let audio = voice.generate("Hello.", |_, _| {}).unwrap();
+		let audio = generated_audio(&voice, "Hello.");
 		println!(
 			"Hello repeat {repeat}: {:.1} ms, {} samples",
 			started.elapsed().as_secs_f64() * 1000.,
-			audio.samples().len()
+			audio.as_slice().len()
 		);
-		assert!(!audio.samples().is_empty());
-		assert!(audio.samples().iter().all(|sample| sample.is_finite()));
+		assert!(!audio.as_slice().is_empty());
+		assert!(audio.as_slice().iter().all(|sample| sample.is_finite()));
 	}
 }
 
@@ -988,7 +1240,7 @@ fn switches_voice_and_accent_without_reloading() {
 	voice.set_preset(voice_preset("bm_lewis").unwrap()).unwrap();
 	assert_eq!(voice.preset.code, "bm_lewis");
 	assert_ne!(voice.lexicon.get("tomato").cloned(), american);
-	assert!(voice.generate("Hello there.", |_, _| {}).is_some());
+	assert!(voice.generate("Hello there.", |_, _| true).is_some());
 	voice.set_preset(voice_preset("am_adam").unwrap()).unwrap();
 	assert_eq!(voice.lexicon.get("tomato").cloned(), american);
 }

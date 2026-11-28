@@ -9,11 +9,23 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   and its playback length.
   `phonemize` returns sentence text beside phonemes; Kokoro's callbacks arrive
   one per sentence, in order. With no audio, the whole text is reported at once.
-  Keep `first = false;` last in the chunk callback: benchmark anchors use it.
+  Keep `first = false;` immediately before the chunk callback's successful
+  return: benchmark anchors use it.
 - Synthesis waits while more than `MAX_AHEAD` (30 s) is queued and the output
   streams are alive, bounding memory for long Read aloud text. Chunk handlers
   run inside a `catch_unwind`: sherpa's C++ callback cannot unwind, so a panic
   stops only that utterance. Poi sounds decode at most `MAX_SOUND_SECONDS` (30).
+- Phoneme batches are capped at 128 codepoints, preferring word boundaries and
+  keeping punctuation endpoints. Oversized single words retain every phoneme;
+  only their first batch carries caption text. Empty continuation captions are
+  not sent. Each batch uses a separate native generation call and drops its
+  waveform immediately, so a long reply does not retain all generated PCM.
+  `generate` returns the total sample count; tests collect waveforms explicitly.
+  Its chunk callback returns false to stop; closed playback outputs cancel before
+  another chunk is queued. A callback panic also stops the remaining batches.
+  `long_responses_stream_without_retaining_gpu_memory` (ignored, Linux) exercises
+  varied lengths and a long unpunctuated reply without opening audio devices,
+  checking settled VRAM through DRM fdinfo when using WebGPU.
 - `play_sound(path, text, on_sentence)` queues an audio file on the same worker
   as speech, so it plays in order on every output. `decode()` uses symphonia
   (WAV/PCM, MP3, Ogg Vorbis, FLAC only), mixes to mono and resamples per output.
@@ -48,6 +60,8 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   the floating-point CPU reference and quantized GPU model; checking only audio
   length missed this bug.
   It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
+  The patched C API catches synthesis exceptions and
+  returns failure rather than unwinding into Rust and aborting the process.
 - `voices.rs` lists 28 English presets with the upstream Kokoro v1.0 IDs.
   `DEFAULT_VOICE` is `af_bella` (2). `Playback::start` resolves the saved code
   and checks it against the loaded model's voice count before opening audio.

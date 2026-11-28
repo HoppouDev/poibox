@@ -99,6 +99,10 @@ the system git and its keys. After pushing Jarvis, run
   its stride-6 GPU kernel produces severely clipped audio on AMD. Other
   operations remain eligible for GPU. The ignored TTS comparison test checks
   raw sample levels against the floating-point reference on CPU, before WAV clipping.
+- Kokoro inputs are bounded to 128 phoneme codepoints per native call to bound
+  activation sizes even for unpunctuated replies. Each waveform is released after
+  streaming. The native TTS entry point catches C++ exceptions and returns
+  failure rather than unwinding across Rust's FFI boundary.
 - GPU Downloads converts constant MatMul/Gemm weights to block-32 INT8
   `com.microsoft::MatMulNBits` locally, without Python. Other operators retain
   their original precision/provider eligibility. CPU INT8 exports use dynamic

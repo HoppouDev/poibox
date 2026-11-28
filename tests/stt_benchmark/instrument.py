@@ -174,11 +174,12 @@ def instrument_tts(source: str) -> str:
         "output.extend(samples);",
         "output.extend(samples);\n\t\t\t\t\t\tif first {\n\t\t\t\t\t\t\tbench_metrics::first_audio();\n\t\t\t\t\t\t}",
     )
-    source = replace(
-        source,
-        "first = false;\n\t\t\t\t});",
-        "first = false;\n\t\t\t\t});\n\t\t\t\tbench_metrics::finished();",
+    ending = (
+        "first = false;\n\t\t\t\t\ttrue\n\t\t\t\t});"
+        if "first = false;\n\t\t\t\t\ttrue" in source
+        else "first = false;\n\t\t\t\t});"
     )
+    source = replace(source, ending, ending + "\n\t\t\t\tbench_metrics::finished();")
     return source
 
 

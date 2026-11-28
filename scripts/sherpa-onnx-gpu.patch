@@ -47,6 +47,28 @@
 +  }
 +}
 +
+@@ -1741 +1762 @@
+-    std::function<int32_t(const float *, int32_t, float)> callback) {
++    std::function<int32_t(const float *, int32_t, float)> callback) try {
+@@ -1838,6 +1859,6 @@
+-  SherpaOnnxGeneratedAudio *ans = new SherpaOnnxGeneratedAudio;
+-
+-  float *samples = new float[audio.samples.size()];
+-  std::copy(audio.samples.begin(), audio.samples.end(), samples);
+-
+-  ans->samples = samples;
++  auto ans = std::make_unique<SherpaOnnxGeneratedAudio>();
++
++  auto samples = std::make_unique<float[]>(audio.samples.size());
++  std::copy(audio.samples.begin(), audio.samples.end(), samples.get());
++
++  ans->samples = samples.release();
+@@ -1847 +1868,4 @@
+-  return ans;
++  return ans.release();
++} catch (const std::exception &e) {
++  SHERPA_ONNX_LOGE("Speech synthesis failed: %s", e.what());
++  return nullptr;
 --- a/sherpa-onnx/c-api/sherpa-onnx-symbols-c.lds
 +++ b/sherpa-onnx/c-api/sherpa-onnx-symbols-c.lds
 @@ -2,0 +3,2 @@
