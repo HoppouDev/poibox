@@ -100,6 +100,9 @@ struct App {
 	jarvis_voice: Arc<Mutex<String>>,
 	/// Why the screenshot layer couldn't be installed, shown on the Jarvis tab.
 	jarvis_status: String,
+	/// Last API key observed from the panel; credentials stay outside Config.
+	jarvis_key: String,
+	jarvis_key_error: Option<String>,
 	input_level_db: f32,
 	level_updated: Instant,
 	paths: Paths,
@@ -157,6 +160,8 @@ impl Default for App {
 			jarvis_enabled: Arc::new(AtomicBool::new(config.jarvis)),
 			jarvis_voice: Arc::new(Mutex::new(config.jarvis_voice.clone())),
 			jarvis_status: String::new(),
+			jarvis_key: jarvis::load_key(),
+			jarvis_key_error: None,
 			input_level_db: f32::NEG_INFINITY,
 			level_updated: Instant::now(),
 			config,
@@ -235,10 +240,20 @@ impl App {
 
 	/// Makes the Jarvis panel; its images and repaints use `ctx`.
 	fn attach_jarvis(&mut self, ctx: &egui::Context) {
+		if let Err(error) = config::migrate_jarvis() {
+			self.jarvis_status = format!("Could not migrate Jarvis settings: {error:#}");
+			return;
+		}
 		let osc: Arc<dyn jarvis::Osc> = Arc::new(JarvisOsc(self.chatbox.clone()));
 		let panel = jarvis_panel::JarvisPanel::new(ctx, Some(osc));
 		self.jarvis = Some(panel.asker(ctx));
 		self.jarvis_panel = Some(panel);
+	}
+
+	fn save_jarvis_key(&mut self) {
+		self.jarvis_key_error = jarvis::save_key(&self.jarvis_key)
+			.err()
+			.map(|error| format!("Could not save the API key: {error:#}"));
 	}
 
 	/// Installs the screenshot layer while the panel's screenshot tool is on (at

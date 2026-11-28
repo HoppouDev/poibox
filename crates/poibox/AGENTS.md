@@ -150,6 +150,11 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   `jarvis_panel::JarvisPanel` (chat, actions, settings page, `jarvis.toml`),
   drawn outside the page scroll area under a strip with poibox's own two
   settings: `jarvis` (answer spoken questions) and `jarvis_voice`.
+  Before loading the panel (and before saving Config), legacy Jarvis preferences
+  are migrated to a new `jarvis.toml` without overwriting an existing panel file.
+  Failed migration preserves the old config and blocks panel startup.
+  The host saves changed panel keys through `jarvis::save_key`, apart from Config,
+  and shows failures with a retry button; credentials are never logged.
   `attach_jarvis` makes the panel with the window's context (`Desktop::new`),
   or, in WayVR panel mode, a context whose repaint requests wake the panel loop.
   The listener's final-text callback hands `jarvis::question(text)` (wake word

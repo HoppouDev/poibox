@@ -1081,7 +1081,6 @@ impl App {
 		});
 	}
 
-	/// Fetches the model list from the configured base URL in the background.
 	/// The panel fills the page; above it, the two settings that are poibox's: whether
 	/// spoken sentences reach Jarvis, and the voice its answers are spoken in.
 	fn jarvis_view(&mut self, ui: &mut egui::Ui) {
@@ -1121,12 +1120,27 @@ impl App {
 							}
 						});
 				});
+				ui.small("API key changes are saved locally by poibox.");
+				if let Some(error) = &self.jarvis_key_error {
+					ui.label(RichText::new(error).small().color(PEACH));
+					if ui.small_button("Retry saving API key").clicked() {
+						self.save_jarvis_key();
+					}
+				}
+
 				if !self.jarvis_status.is_empty() {
 					ui.label(RichText::new(&self.jarvis_status).small().color(PEACH));
 				}
 			});
 		if let Some(panel) = &mut self.jarvis_panel {
 			panel.ui(ui);
+		}
+		if let Some(jarvis) = &self.jarvis {
+			let key = jarvis.settings().key;
+			if key != self.jarvis_key {
+				self.jarvis_key = key;
+				self.save_jarvis_key();
+			}
 		}
 	}
 

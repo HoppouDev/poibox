@@ -1,6 +1,6 @@
 //! Settings saved between runs, as TOML in the user's config directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{
 	inference::{Device, deserialize_device},
@@ -118,6 +118,9 @@ impl Config {
 		let Some(path) = path() else {
 			return tracing::warn!("no config directory; settings not saved");
 		};
+		if let Err(error) = migrate_jarvis_at(&path) {
+			return tracing::warn!("preserving legacy Jarvis settings: {error:#}");
+		}
 		let result = toml::to_string(self)
 			.map_err(|e| e.to_string())
 			.and_then(|text| {
@@ -129,6 +132,104 @@ impl Config {
 			tracing::warn!("failed to save config {}: {e}", path.display());
 		}
 	}
+}
+
+/// Move the old host settings before the panel loads or the host overwrites its config.
+pub(super) fn migrate_jarvis() -> anyhow::Result<()> {
+	let path = path().ok_or_else(|| anyhow::anyhow!("No configuration folder available"))?;
+	migrate_jarvis_at(&path)
+}
+
+fn migrate_jarvis_at(config: &Path) -> anyhow::Result<()> {
+	let target = config.with_file_name("jarvis.toml");
+	if target.try_exists()? {
+		return Ok(());
+	}
+	let text = match std::fs::read_to_string(config) {
+		Ok(text) => text,
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+		Err(error) => return Err(error.into()),
+	};
+	let legacy: toml::Table = toml::from_str(&text)?;
+	let mut migrated = toml::Table::new();
+	for (old, new) in [
+		("jarvis_base_url", "base_url"),
+		("jarvis_model", "model"),
+		("jarvis_nitro", "nitro"),
+		("jarvis_web_search", "web_search"),
+		("jarvis_fetch_pages", "fetch_pages"),
+		("jarvis_osc_tools", "osc_tools"),
+		("jarvis_memory", "memory"),
+		("jarvis_vr_view", "screenshot"),
+	] {
+		if let Some(value) = legacy.get(old) {
+			migrated.insert(new.into(), value.clone());
+		}
+	}
+	if migrated.is_empty() {
+		return Ok(());
+	}
+	// Older poibox enabled memory by default, including for partial configs.
+	migrated
+		.entry("memory")
+		.or_insert(toml::Value::Boolean(true));
+	let settings: jarvis::Settings = toml::Value::Table(migrated).try_into()?;
+	let partial = tempfile::NamedTempFile::new_in(config.parent().unwrap())?;
+	std::fs::write(partial.path(), toml::to_string(&settings)?)?;
+	match partial.persist_noclobber(target) {
+		Ok(_) => Ok(()),
+		Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+		Err(error) => Err(error.error.into()),
+	}
+}
+
+#[test]
+fn migrates_legacy_jarvis_preferences_without_replacing_panel_settings() {
+	let dir = tempfile::tempdir().unwrap();
+	let config = dir.path().join("config.toml");
+	let original = "device = 'Saved device'\njarvis_base_url = 'http://localhost:8080/v1'\njarvis_model = 'local'\njarvis_nitro = false\njarvis_web_search = false\njarvis_fetch_pages = false\njarvis_osc_tools = false\njarvis_memory = false\njarvis_vr_view = true\n";
+	std::fs::write(&config, original).unwrap();
+	migrate_jarvis_at(&config).unwrap();
+	let target = dir.path().join("jarvis.toml");
+	let text = std::fs::read_to_string(&target).unwrap();
+	let settings: jarvis::Settings = toml::from_str(&text).unwrap();
+	assert_eq!(settings.base_url, "http://localhost:8080/v1");
+	assert_eq!(settings.model, "local");
+	assert!(!settings.nitro && !settings.web_search && !settings.fetch_pages);
+	assert!(!settings.osc_tools && !settings.memory);
+	assert!(settings.screenshot);
+	assert!(!text.contains("key"));
+	assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+	std::fs::write(&target, "model = 'already selected'\n").unwrap();
+	migrate_jarvis_at(&config).unwrap();
+	assert_eq!(
+		std::fs::read_to_string(&target).unwrap(),
+		"model = 'already selected'\n"
+	);
+}
+
+#[test]
+fn jarvis_migration_leaves_new_installs_and_failed_migrations_untouched() {
+	let dir = tempfile::tempdir().unwrap();
+	let config = dir.path().join("config.toml");
+	let target = dir.path().join("jarvis.toml");
+	migrate_jarvis_at(&config).unwrap();
+	assert!(!target.exists());
+	std::fs::write(&config, "device = 'Saved device'").unwrap();
+	migrate_jarvis_at(&config).unwrap();
+	assert!(!target.exists());
+	std::fs::write(&config, "jarvis_memory = 'invalid'").unwrap();
+	assert!(migrate_jarvis_at(&config).is_err());
+	assert!(!target.exists());
+	assert_eq!(
+		std::fs::read_to_string(&config).unwrap(),
+		"jarvis_memory = 'invalid'"
+	);
+	std::fs::write(&config, "jarvis_model = 'local'").unwrap();
+	migrate_jarvis_at(&config).unwrap();
+	let settings: jarvis::Settings =
+		toml::from_str(&std::fs::read_to_string(target).unwrap()).unwrap();
+	assert!(settings.memory);
 }
 
 fn path() -> Option<PathBuf> {
