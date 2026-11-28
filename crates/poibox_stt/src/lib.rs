@@ -2,6 +2,7 @@
 //! utterances and Fourier 2B or Parakeet Ultra (via sherpa-onnx) transcribes them.
 
 mod audio;
+mod pending;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -133,6 +134,7 @@ pub fn input_devices() -> Vec<String> {
 pub struct Listener {
 	_stream: cpal::Stream,
 	running: Arc<AtomicBool>,
+	pending: Arc<pending::Pending>,
 	error: Arc<Mutex<Option<String>>>,
 	input_peak: Arc<AtomicU32>,
 	input_gain: Arc<AtomicU32>,
@@ -160,6 +162,7 @@ impl Drop for Listener {
 	fn drop(&mut self) {
 		// Audio still buffered may finish decoding; its text must not go out.
 		self.running.store(false, Ordering::Relaxed);
+		self.pending.stop();
 	}
 }
 
@@ -244,42 +247,88 @@ pub fn start(
 	stream.play()?;
 
 	let running = Arc::new(AtomicBool::new(true));
+	let pending = Arc::new(pending::Pending::default());
+	let activity = Arc::new(Mutex::new(Reporting {
+		captured: Activity::Waiting,
+		processing: None,
+		callback: Box::new(on_activity),
+	}));
+	let interim = Arc::new(Mutex::new(interim));
+	let (decoding, reporting, enabled) = (pending.clone(), activity.clone(), interim.clone());
 	let still_running = running.clone();
-	// The thread ends once the stream is dropped and the channel closes.
 	std::thread::spawn(move || {
-		let chunks = rx.into_iter().map(|(mut c, active)| {
-			if !active {
-				c.fill(0.0);
+		while let Some(job) = decoding.next() {
+			if !job.is_final && !(enabled.lock().unwrap())() {
+				continue;
 			}
-			match &resampler {
-				Some(r) => r.resample(&c, false),
-				None => c,
+			reporting.lock().unwrap().processing = Some(if job.is_final { FINAL } else { INTERIM });
+			reporting.lock().unwrap().publish();
+			let text = decode(&recognizer, &job.samples);
+			if still_running.load(Ordering::Relaxed)
+				&& decoding.current(&job)
+				&& (job.is_final || (enabled.lock().unwrap())())
+				&& !text.is_empty()
+			{
+				on_text(text, job.is_final);
 			}
-		});
-		transcribe(
-			&recognizer,
+			let mut status = reporting.lock().unwrap();
+			status.processing = None;
+			status.publish();
+		}
+	});
+	let (segmenting, still_running) = (pending.clone(), running.clone());
+	// Resampling and VAD keep consuming capture while the recognizer runs.
+	std::thread::spawn(move || {
+		let chunks = rx
+			.into_iter()
+			.map(|(mut c, active)| {
+				if !active {
+					c.fill(0.0);
+				}
+				match &resampler {
+					Some(r) => r.resample(&c, false),
+					None => c,
+				}
+			})
+			.take_while(|_| still_running.load(Ordering::Relaxed));
+		segment(
 			&vad,
 			chunks,
-			interim,
-			|text, is_final| {
-				if still_running.load(Ordering::Relaxed) {
-					on_text(text, is_final);
-				}
+			|| (interim.lock().unwrap())(),
+			|samples, is_final| segmenting.submit(samples, is_final),
+			|captured| {
+				let mut status = activity.lock().unwrap();
+				status.captured = captured;
+				status.publish();
 			},
-			on_activity,
 		);
+		segmenting.finish();
 	});
 
 	Ok(Listener {
 		_stream: stream,
 		running,
+		pending,
 		error,
 		input_peak,
 		input_gain,
 	})
 }
 
-/// Feeds 16 kHz audio chunks through VAD and the recognizer until they run out.
+struct Reporting {
+	captured: Activity,
+	processing: Option<&'static str>,
+	callback: Box<dyn Fn(Activity) + Send>,
+}
+
+impl Reporting {
+	fn publish(&self) {
+		(self.callback)(self.processing.map_or(self.captured, Activity::Processing));
+	}
+}
+
+/// Synchronous replay uses the same segmentation as live capture.
+#[cfg(test)]
 fn transcribe(
 	recognizer: &OfflineRecognizer,
 	vad: &VoiceActivityDetector,
@@ -298,18 +347,35 @@ fn transcribe(
 			on_text(text, is_final);
 		}
 	};
+	segment(
+		vad,
+		chunks,
+		interim,
+		|samples, is_final| emit(&samples, is_final),
+		&on_activity,
+	);
+}
+
+/// Feeds 16 kHz audio to VAD without waiting for speech recognition.
+fn segment(
+	vad: &VoiceActivityDetector,
+	chunks: impl IntoIterator<Item = Vec<f32>>,
+	interim: impl Fn() -> bool,
+	mut emit: impl FnMut(Vec<f32>, bool),
+	on_activity: impl Fn(Activity),
+) {
 	on_activity(Activity::Waiting);
 	let mut audio = audio::Audio::default();
 	let mut speech_start = None;
 	let mut since_partial = 0;
 	let mut active = 0;
 	let mut pause = Pause::default();
-	let drain = |emit: &mut dyn FnMut(&[f32], bool), audio: &mut audio::Audio| {
+	let drain = |emit: &mut dyn FnMut(Vec<f32>, bool), audio: &mut audio::Audio| {
 		let mut finished = false;
 		while let Some(segment) = vad.front() {
 			vad.pop();
 			emit(
-				&audio.finish(segment.start().max(0) as usize, segment.samples().len()),
+				audio.finish(segment.start().max(0) as usize, segment.samples().len()),
 				true,
 			);
 			finished = true;
@@ -337,7 +403,7 @@ fn transcribe(
 			// Waits out pauses: they are usually the end, where the final follows.
 			if since_partial >= PARTIAL_EVERY && !paused && interim() {
 				since_partial = 0;
-				emit(&audio.interim(start), false);
+				emit(audio.interim(start), false);
 			}
 		} else {
 			// Detection ended; a blip too short for a segment must not leak into the next one.

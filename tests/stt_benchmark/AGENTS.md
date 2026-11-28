@@ -75,6 +75,8 @@ hashes, provider settings, jobs, transcripts and every stage's call count and
 average. Accelerated processing times are not microphone-to-speech latency;
 validate final changes with the full private PipeWire benchmark too. Run CPU/GPU
 sequentially at normal CPU priority and GPU Normal (16 dispatches).
+Offline replay decodes synchronously for deterministic scores; live capture
+uses the engine's bounded, final-first recognition worker independently of VAD.
 
 The GPU native patch pins ONNX Runtime 1.31.0 for concurrent STT/VAD/TTS sessions.
 After runtime changes, run the full private PipeWire driver through final voice

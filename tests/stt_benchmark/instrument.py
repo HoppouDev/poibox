@@ -34,6 +34,13 @@ def scoped(source: str, signature: str, stage: str) -> str:
 
 
 def instrument_stt(source: str, old: bool) -> str:
+    if not old:
+        source = replace(source, "#[cfg(test)]\nfn transcribe(", "fn transcribe(")
+        source = replace(
+            source,
+            "let text = decode(&recognizer, &job.samples);",
+            'bench_metrics::decoded_samples(job.samples.len(), job.is_final);\n\t\t\tlet text = bench_metrics::measure(if job.is_final { "decode_final" } else { "decode_partial" }, || decode(&recognizer, &job.samples));',
+        )
     for signature, stage in [
         ("fn recognizer(", "load_stt"),
         ("fn vad(", "load_vad"),
@@ -97,8 +104,8 @@ def instrument_stt(source: str, old: bool) -> str:
     else:
         source = replace(
             source,
-            "let chunks = rx.into_iter().map(|(mut c, active)| {",
-            "let chunks = rx.into_iter().map(|(mut c, active)| {\n\t\t\tbench_metrics::received();",
+            ".map(|(mut c, active)| {",
+            ".map(|(mut c, active)| {\n\t\t\tbench_metrics::received();",
         )
         source = scoped(source, "fn capture<T>(", "capture_downmix_gate")
         source = replace(

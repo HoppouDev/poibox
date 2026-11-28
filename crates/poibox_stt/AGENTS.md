@@ -39,6 +39,13 @@ Audio capture and speech recognition with sherpa-onnx.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
+- Live resampling and VAD run independently of recognition. The decoder serves
+  up to four queued finals before one replaceable partial; finalizing speech
+  discards its pending partial and suppresses any interim already in flight.
+  Stop clears pending work and wakes blocked workers. Only a full final queue
+  applies backpressure to VAD; capture remains nonblocking. Offline `transcribe`
+  replays the same segmentation synchronously for deterministic accuracy tests.
+  Activity combines capture state with the decoder's processing state.
 - The capture downmix applies manual gain (-20..+30 dB, default 0) and measures
   the resulting mono peak before gating, in the same sample pass. Samples clip
   at ±1. `Listener::set_input_gain()` updates an atomic linear multiplier;
