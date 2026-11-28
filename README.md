@@ -3,11 +3,20 @@
 Convert speech into VRChat chatbox messages using plain text or Unicode fonts,
 with optional speech synthesis and local audio monitoring.
 
-Speech recognition uses [Moondream Parakeet Ultra 0.6B](https://huggingface.co/moondream/parakeet-ultra),
-post-trained from NVIDIA Parakeet TDT 0.6B v3, with the
-[sherpa-onnx export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra).
-The weights are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-CPU uses the exported INT8 models; GPU builds quantize matrix weights locally.
+Choose your speech model in **Recording → Speech recognition** or **Downloads**:
+
+- [Oruk Fourier 2B](https://huggingface.co/oruk/oruk-fourier-2b) (default):
+  English, about 2.41 GB to download. Its weights use
+  [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/);
+  commercial use requires a separate license from Oruk.
+- [Moondream Parakeet Ultra 0.6B](https://huggingface.co/moondream/parakeet-ultra):
+  multilingual, using the
+  [sherpa-onnx export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra).
+  Its weights use [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Both models support CPU and GPU recognition. Your choice is saved, and switching
+keeps existing downloads. Stop listening and finish downloads before switching;
+install any missing files for the selected model in Downloads.
 
 ## Install (Windows)
 
@@ -351,11 +360,12 @@ the fastest graphics adapter, falling back to CPU when none is found; CPU-only
 builds use the CPU. Adapters appear by their GPU names. GPU-capable builds use
 WebGPU: Vulkan on Linux and Direct3D 12 on Windows, without CUDA or ROCm.
 Stop listening and finish downloads before changing devices. Downloads prepares
-separate GPU models with 8-bit matrix weights, keeping Parakeet and Kokoro
-accelerated. It downloads
-the original models (about 2.9 GB) and converts them locally once. Ultra requires
-new speech downloads; existing Kokoro downloads are reused. Other operations
-retain their original precision.
+a separate Kokoro GPU model with 8-bit matrix weights. It downloads the original
+voice model (about 350 MB) and converts it locally once. Fourier downloads its
+INT8 bundle once and prepares additional GPU weights when a graphics adapter
+is selected. Parakeet Ultra uses separate CPU INT8 and GPU models; its GPU
+download is about 2.55 GB and is converted locally once. Existing downloads
+are reused when switching models or compute devices.
 Switching back reuses your CPU models. Unsupported operations may still run
 on the CPU. One Kokoro upsampling operation also runs on the CPU to avoid
 distorted speech on AMD GPUs. Pronunciation and audio processing stay on the CPU.

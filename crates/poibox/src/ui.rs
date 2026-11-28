@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32, RichText};
 use egui_lucide::Lucide;
 use poibox_fancify::Font;
-use poibox_setup::{Part, State};
+use poibox_setup::{Part, SpeechModel, State};
 use poibox_stt::Activity;
 
 use super::{App, Page, inference, preview};
@@ -766,7 +766,31 @@ impl App {
 			self.recording_card(ui);
 			self.activation_card(ui);
 		}
+		self.speech_model_card(ui);
 		self.panel_card(ui);
+	}
+
+	fn speech_model_card(&mut self, ui: &mut egui::Ui) {
+		card(ui, Lucide::Languages, "Speech recognition", |ui| {
+			let previous = self.config.speech_model;
+			ui.add_enabled_ui(!self.running() && !self.installer.busy(), |ui| {
+				egui::ComboBox::from_id_salt("speech model")
+					.selected_text(self.config.speech_model.name())
+					.width(ui.available_width())
+					.show_ui(ui, |ui| {
+						for model in SpeechModel::ALL {
+							ui.selectable_value(&mut self.config.speech_model, model, model.name());
+						}
+					});
+			});
+			ui.label(self.config.speech_model.description());
+			if self.running() || self.installer.busy() {
+				ui.small("Stop listening and finish downloads before changing models.");
+			}
+			if previous != self.config.speech_model {
+				self.sync();
+			}
+		});
 	}
 
 	fn panel_card(&mut self, ui: &mut egui::Ui) {
@@ -1378,6 +1402,7 @@ impl App {
 			}
 		});
 
+		self.speech_model_card(ui);
 		let required = self.required_parts();
 		let ready = required
 			.iter()
@@ -1516,7 +1541,7 @@ impl App {
 		ui.push_id(part.name(), |ui| {
 			card(ui, icon, part.name(), |ui| {
 				badge(ui, label, color);
-				ui.label(RichText::new(part.description()).small().weak());
+				ui.label(RichText::new(part.description(&self.paths)).small().weak());
 				match state {
 					State::Downloading(f) => {
 						ui.label(format!("{:.0}% downloaded", f * 100.0));

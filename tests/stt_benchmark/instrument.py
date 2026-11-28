@@ -14,7 +14,7 @@ BUILD = ROOT / "target/stt-benchmark"
 def speech_directory(*, old: bool = False, gpu: bool = False) -> str:
     if old:
         return "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
-    return "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra" + ("" if gpu else "-int8")
+    return "oruk-fourier-2b-sherpa-int8"
 
 
 def replace(source: str, before: str, after: str) -> str:

@@ -1,9 +1,10 @@
 """WER must count empty output as failure while tracking noise hallucinations."""
 
+from pathlib import Path
 from typing import cast
 
 from .dataset import Clip
-from .replay import Row, score
+from .replay import Row, model_files, score
 
 
 def test_replay_scores_missed_speech_and_noise_separately() -> None:
@@ -20,3 +21,24 @@ def test_replay_scores_missed_speech_and_noise_separately() -> None:
         ],
     )
     assert score(rows, clips) == (3, 4, 1, 1)
+
+
+def test_model_hash_inputs_cover_both_recognizers_and_weight_sidecars(
+    tmp_path: Path,
+) -> None:
+    model = tmp_path / "model"
+    (model / "tokenizer").mkdir(parents=True)
+    (model / "tokenizer/vocab.json").touch()
+    for gpu, variant in [(False, "int8"), (True, "q8")]:
+        files = model_files(model, gpu)
+        assert model / "conv_frontend.onnx" in files
+        assert model / f"decoder.{variant}.onnx.data" in files
+        assert model / f"encoder.{variant}.onnx.data" in files
+        assert model / "tokenizer/vocab.json" in files
+        (model / "tokens.txt").touch()
+        files = model_files(model, gpu)
+        assert model / "tokens.txt" in files
+        assert model / f"joiner.{variant}.onnx" in files
+        assert not any(path.name.endswith(".data") for path in files)
+        assert model / "conv_frontend.onnx" not in files
+        (model / "tokens.txt").unlink()

@@ -1,5 +1,6 @@
 //! Downloads the models and eSpeak NG that poibox needs into its data directory.
 
+mod fourier;
 mod quantize;
 mod ultra;
 
@@ -22,8 +23,9 @@ const TTS: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-m
 const ESPEAK: &str =
 	"https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi";
 const PARAKEET: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8";
-const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
 const PARAKEET_GPU: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra";
+const FOURIER: &str = "oruk-fourier-2b-sherpa-int8";
+const KOKORO: &str = "kokoro-int8-multi-lang-v1_0";
 const KOKORO_GPU: &str = "kokoro-multi-lang-v1_0";
 
 /// Downloads live under `%LOCALAPPDATA%\poibox` or `~/.local/share/poibox`.
@@ -31,23 +33,57 @@ pub fn data_dir() -> Option<PathBuf> {
 	Some(dirs::data_local_dir()?.join("poibox"))
 }
 
+/// Speech recognizer selected independently of the compute device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechModel {
+	#[default]
+	Fourier,
+	ParakeetUltra,
+}
+
+impl SpeechModel {
+	pub const ALL: [Self; 2] = [Self::Fourier, Self::ParakeetUltra];
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Fourier => "Fourier 2B",
+			Self::ParakeetUltra => "Parakeet Ultra 0.6B",
+		}
+	}
+
+	pub fn description(self) -> &'static str {
+		match self {
+			Self::Fourier => "Oruk Fourier 2B, English, CC BY-NC 4.0",
+			Self::ParakeetUltra => "Moondream Parakeet Ultra 0.6B, multilingual, CC BY 4.0",
+		}
+	}
+}
+
 /// Locations of the installed parts inside a data directory.
 #[derive(Clone, Debug)]
 pub struct Paths {
 	pub data: PathBuf,
 	pub gpu: bool,
+	pub speech_model: SpeechModel,
 }
 
 impl Paths {
 	pub fn new(data: PathBuf) -> Self {
-		Self { data, gpu: false }
+		Self {
+			data,
+			gpu: false,
+			speech_model: SpeechModel::default(),
+		}
 	}
 
-	/// Parakeet; `silero_vad.onnx` sits next to it, where `poibox_stt` looks.
+	/// Selected speech model; `silero_vad.onnx` sits next to it, where `poibox_stt` looks.
 	pub fn speech(&self) -> PathBuf {
-		self.data
-			.join("models")
-			.join(if self.gpu { PARAKEET_GPU } else { PARAKEET })
+		self.data.join("models").join(match self.speech_model {
+			SpeechModel::Fourier => FOURIER,
+			SpeechModel::ParakeetUltra if self.gpu => PARAKEET_GPU,
+			SpeechModel::ParakeetUltra => PARAKEET,
+		})
 	}
 
 	pub fn voice(&self) -> PathBuf {
@@ -83,9 +119,9 @@ impl Part {
 		}
 	}
 
-	pub fn description(self) -> &'static str {
+	pub fn description(self, paths: &Paths) -> &'static str {
 		match self {
-			Part::Speech => "Moondream Parakeet Ultra 0.6B, multilingual",
+			Part::Speech => paths.speech_model.description(),
 			Part::Vad => "Silero VAD, detects speech boundaries",
 			Part::Voice => "Kokoro, generates synthesized speech",
 			Part::Espeak if cfg!(target_os = "linux") => {
@@ -98,9 +134,10 @@ impl Part {
 	/// Download size in MB, for display before downloading.
 	pub fn size_mb(self, paths: &Paths) -> u32 {
 		match self {
+			Part::Speech if paths.speech_model == SpeechModel::Fourier => fourier::size_mb(),
 			Part::Speech if paths.gpu => ultra::size_mb(),
-			Part::Voice if paths.gpu => 350,
 			Part::Speech => 488,
+			Part::Voice if paths.gpu => 350,
 			Part::Vad => 1,
 			Part::Voice => 132,
 			Part::Espeak if cfg!(target_os = "linux") => 0,
@@ -115,17 +152,29 @@ impl Part {
 
 	pub fn installed(self, paths: &Paths) -> bool {
 		match self {
-			Part::Speech if paths.gpu => {
-				["encoder", "decoder", "joiner"]
-					.iter()
-					.all(|prefix| paths.speech().join(format!("{prefix}.q8.onnx")).is_file())
-					&& paths.speech().join("tokens.txt").is_file()
+			Part::Speech if paths.speech_model == SpeechModel::Fourier => {
+				fourier::installed(&paths.speech())
+					&& (!paths.gpu
+						|| self.gpu_sources(paths).iter().all(|(_, output)| {
+							output.is_file() && output.with_added_extension("data").is_file()
+						}))
+			}
+			Part::Speech => {
+				paths.speech().join("tokens.txt").is_file()
+					&& ["encoder", "decoder", "joiner"].iter().all(|name| {
+						paths
+							.speech()
+							.join(format!(
+								"{name}.{}.onnx",
+								if paths.gpu { "q8" } else { "int8" }
+							))
+							.is_file()
+					})
 			}
 			Part::Voice if paths.gpu => {
 				paths.voice().join("model.q8.onnx").is_file()
 					&& paths.voice().join("voices.bin").is_file()
 			}
-			Part::Speech => paths.speech().join("tokens.txt").is_file(),
 			Part::Vad => paths.data.join("models/silero_vad.onnx").is_file(),
 			Part::Voice => paths.voice().join("voices.bin").is_file(),
 			#[cfg(windows)]
@@ -140,9 +189,11 @@ impl Part {
 
 	fn url(self, paths: &Paths) -> String {
 		match self {
-			Part::Speech if paths.gpu => unreachable!("Ultra GPU uses pinned individual files"),
-			Part::Voice if paths.gpu => format!("{TTS}/{KOKORO_GPU}.tar.bz2"),
+			Part::Speech if paths.speech_model == SpeechModel::Fourier || paths.gpu => {
+				unreachable!("speech model uses pinned individual files")
+			}
 			Part::Speech => format!("{ASR}/{PARAKEET}.tar.bz2"),
+			Part::Voice if paths.gpu => format!("{TTS}/{KOKORO_GPU}.tar.bz2"),
 			Part::Vad => format!("{ASR}/silero_vad.onnx"),
 			Part::Voice => format!("{TTS}/{KOKORO}.tar.bz2"),
 			Part::Espeak => ESPEAK.to_owned(),
@@ -153,11 +204,13 @@ impl Part {
 	/// GitHub asset digests where available; eSpeak was hashed locally.
 	fn sha256(self, paths: &Paths) -> &'static str {
 		match self {
-			Part::Speech if paths.gpu => unreachable!("Ultra GPU verifies each file separately"),
+			Part::Speech if paths.speech_model == SpeechModel::Fourier || paths.gpu => {
+				unreachable!("speech model verifies each file separately")
+			}
+			Part::Speech => "d216b71d7f628b3f2f2a20ee7ead39ff0b075984959eb4bf6ddf8dc8da737c09",
 			Part::Voice if paths.gpu => {
 				"60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4"
 			}
-			Part::Speech => "d216b71d7f628b3f2f2a20ee7ead39ff0b075984959eb4bf6ddf8dc8da737c09",
 			Part::Vad => "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
 			Part::Voice => "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
 			Part::Espeak => "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9",
@@ -172,27 +225,38 @@ impl Part {
 			}
 			bail!("Install the espeak-ng package with your package manager, then try again");
 		}
-		// Reuse full-precision downloads from older GPU builds, including interrupted conversions.
-		let metadata_present = match self {
-			Part::Speech => {
-				paths.speech().join("tokens.txt").is_file()
-					&& paths.speech().join("encoder.weights").is_file()
+		if self == Part::Speech && paths.speech_model == SpeechModel::Fourier {
+			if !fourier::installed(&paths.speech()) {
+				fourier::install(&paths.speech(), progress)?;
 			}
-			Part::Voice => paths.voice().join("voices.bin").is_file(),
-			_ => false,
-		};
-		if paths.gpu
-			&& metadata_present
+			if paths.gpu {
+				progress(State::Preparing);
+				self.prepare_gpu(paths)?;
+			}
+			return Ok(());
+		}
+		if self == Part::Speech && paths.gpu {
+			if !paths.speech().join("tokens.txt").is_file()
+				|| !paths.speech().join("encoder.weights").is_file()
+				|| !self
+					.gpu_sources(paths)
+					.iter()
+					.all(|(source, _)| source.is_file())
+			{
+				ultra::install(&paths.speech(), progress)?;
+			}
+			progress(State::Preparing);
+			return self.prepare_gpu(paths);
+		}
+		// Reuse full-precision Kokoro downloads, including interrupted conversions.
+		if self == Part::Voice
+			&& paths.gpu
+			&& paths.voice().join("voices.bin").is_file()
 			&& self
 				.gpu_sources(paths)
 				.iter()
 				.all(|(source, _)| source.is_file())
 		{
-			progress(State::Preparing);
-			return self.prepare_gpu(paths);
-		}
-		if self == Part::Speech && paths.gpu {
-			ultra::install(&paths.speech(), progress)?;
 			progress(State::Preparing);
 			return self.prepare_gpu(paths);
 		}
@@ -230,12 +294,21 @@ impl Part {
 
 	fn gpu_sources(self, paths: &Paths) -> Vec<(PathBuf, PathBuf)> {
 		match self {
-			Part::Speech => ["encoder", "decoder", "joiner"]
-				.iter()
-				.map(|p| {
+			Part::Speech if paths.speech_model == SpeechModel::Fourier => ["encoder", "decoder"]
+				.into_iter()
+				.map(|name| {
 					(
-						paths.speech().join(format!("{p}.onnx")),
-						paths.speech().join(format!("{p}.q8.onnx")),
+						paths.speech().join(format!("{name}.int8.onnx")),
+						paths.speech().join(format!("{name}.q8.onnx")),
+					)
+				})
+				.collect(),
+			Part::Speech => ["encoder", "decoder", "joiner"]
+				.into_iter()
+				.map(|name| {
+					(
+						paths.speech().join(format!("{name}.onnx")),
+						paths.speech().join(format!("{name}.q8.onnx")),
 					)
 				})
 				.collect(),
@@ -248,9 +321,10 @@ impl Part {
 	}
 
 	fn prepare_gpu(self, paths: &Paths) -> anyhow::Result<()> {
+		let external = self == Part::Speech && paths.speech_model == SpeechModel::Fourier;
 		for (source, output) in self.gpu_sources(paths) {
-			if !output.is_file() {
-				quantize::write(&source, &output)?;
+			if !output.is_file() || (external && !output.with_added_extension("data").is_file()) {
+				quantize::write(&source, &output, external)?;
 			}
 		}
 		Ok(())
@@ -655,7 +729,7 @@ fn parallel_installs_are_bounded_isolate_failures_and_retry_selected_parts() {
 }
 
 #[test]
-#[ignore = "downloads the selected Ultra speech model into the data folder"]
+#[ignore = "downloads the Fourier speech model into the data folder"]
 fn installs_speech_model() {
 	let mut paths = Paths::new(data_dir().unwrap());
 	paths.gpu = std::env::var("POIBOX_TEST_GPU").as_deref() == Ok("1");
@@ -692,52 +766,85 @@ fn prepares_downloaded_gpu_models() {
 }
 
 #[test]
-fn gpu_model_downloads_are_separate_from_cpu_models() {
-	let mut paths = Paths::new(std::env::temp_dir().join(format!(
-		"poibox-model-selection-{}-{}",
-		std::process::id(),
-		std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-	)));
-	let legacy = paths
-		.data
-		.join("models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8");
-	fs::create_dir_all(&legacy).unwrap();
-	fs::write(legacy.join("tokens.txt"), "").unwrap();
-	assert!(!Part::Speech.installed(&paths));
-	let cpu_speech = paths.speech();
-	let cpu_voice = paths.voice();
-	fs::create_dir_all(&cpu_speech).unwrap();
-	fs::create_dir_all(&cpu_voice).unwrap();
-	fs::write(cpu_speech.join("tokens.txt"), "").unwrap();
-	fs::write(cpu_voice.join("voices.bin"), "").unwrap();
-	assert!(Part::Speech.installed(&paths));
-	assert!(Part::Voice.installed(&paths));
-	assert_eq!(Part::Speech.sha256(&paths).len(), 64);
+fn switching_speech_models_refreshes_installation_and_preserves_downloads() {
+	let mut paths = Paths::new(
+		std::env::temp_dir().join(format!("poibox-switch-model-{}", std::process::id())),
+	);
+	let _ = fs::remove_dir_all(&paths.data);
+	assert_eq!(paths.speech_model, SpeechModel::Fourier);
+	let fourier = paths.speech();
+	paths.speech_model = SpeechModel::ParakeetUltra;
+	let cpu = paths.speech();
+	assert_ne!(cpu, fourier);
+	assert_eq!(Part::Speech.size_mb(&paths), 488);
 	assert!(Part::Speech.url(&paths).contains("ultra-int8"));
-	paths.gpu = true;
-	assert_ne!(paths.speech(), cpu_speech);
-	assert_ne!(paths.voice(), cpu_voice);
-	assert!(!Part::Speech.installed(&paths));
-	assert!(!Part::Voice.installed(&paths));
-	assert!(paths.speech().ends_with(PARAKEET_GPU));
-	assert_eq!(Part::Voice.sha256(&paths).len(), 64);
 	let installer = Installer::new(&paths);
 	assert_eq!(installer.state(Part::Speech), State::Missing);
-	fs::create_dir_all(paths.speech()).unwrap();
-	fs::create_dir_all(paths.voice()).unwrap();
-	fs::write(paths.speech().join("tokens.txt"), "").unwrap();
-	fs::write(paths.voice().join("voices.bin"), "").unwrap();
+	fs::create_dir_all(&cpu).unwrap();
+	fs::write(cpu.join("tokens.txt"), "").unwrap();
 	assert!(!Part::Speech.installed(&paths));
-	assert!(!Part::Voice.installed(&paths));
-	for part in [Part::Speech, Part::Voice] {
-		for (_, output) in part.gpu_sources(&paths) {
-			fs::write(output, "").unwrap();
-		}
-		assert!(part.installed(&paths));
+	for name in ["encoder", "decoder", "joiner"] {
+		fs::write(cpu.join(format!("{name}.int8.onnx")), "").unwrap();
 	}
-	paths.gpu = false;
 	installer.refresh(&paths);
 	assert_eq!(installer.state(Part::Speech), State::Installed);
+	paths.gpu = true;
+	assert_ne!(paths.speech(), cpu);
+	assert_eq!(Part::Speech.size_mb(&paths), ultra::size_mb());
+	fs::create_dir_all(paths.speech()).unwrap();
+	fs::write(paths.speech().join("tokens.txt"), "").unwrap();
+	for (_, output) in Part::Speech.gpu_sources(&paths) {
+		fs::write(output, "").unwrap();
+	}
+	assert!(Part::Speech.installed(&paths));
+	paths.speech_model = SpeechModel::Fourier;
+	assert_eq!(paths.speech(), fourier);
+	installer.refresh(&paths);
+	assert_eq!(installer.state(Part::Speech), State::Missing);
+	paths.speech_model = SpeechModel::ParakeetUltra;
+	installer.refresh(&paths);
+	assert_eq!(installer.state(Part::Speech), State::Installed);
+	paths.gpu = false;
+	assert!(Part::Speech.installed(&paths));
+	assert!(cpu.join("tokens.txt").is_file());
+	fs::remove_dir_all(paths.data).unwrap();
+}
+
+#[test]
+fn speech_is_shared_and_gpu_voice_models_are_separate() {
+	let mut paths = Paths::new(
+		std::env::temp_dir().join(format!("poibox-model-selection-{}", std::process::id())),
+	);
+	let _ = fs::remove_dir_all(&paths.data);
+	for legacy in [
+		"sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+		"sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8",
+	] {
+		let dir = paths.data.join("models").join(legacy);
+		fs::create_dir_all(&dir).unwrap();
+		fs::write(dir.join("tokens.txt"), "").unwrap();
+	}
+	assert!(!Part::Speech.installed(&paths));
+	let speech = paths.speech();
+	let cpu_voice = paths.voice();
+	fs::create_dir_all(&cpu_voice).unwrap();
+	fs::write(cpu_voice.join("voices.bin"), "").unwrap();
+	assert!(Part::Voice.installed(&paths));
+	paths.gpu = true;
+	assert_eq!(paths.speech(), speech);
+	assert_ne!(paths.voice(), cpu_voice);
+	assert!(!Part::Voice.installed(&paths));
+	assert!(paths.speech().ends_with(FOURIER));
+	assert_eq!(Part::Voice.sha256(&paths).len(), 64);
+	fs::create_dir_all(paths.voice()).unwrap();
+	fs::write(paths.voice().join("voices.bin"), "").unwrap();
+	assert!(!Part::Voice.installed(&paths));
+	for (_, output) in Part::Voice.gpu_sources(&paths) {
+		fs::write(output, "").unwrap();
+	}
+	assert!(Part::Voice.installed(&paths));
+	paths.gpu = false;
+	assert!(Part::Voice.installed(&paths));
 	fs::remove_dir_all(paths.data).unwrap();
 }
 
@@ -769,7 +876,7 @@ fn system_espeak_is_not_downloaded() {
 }
 
 #[test]
-#[ignore = "downloads about 635 MB into the real data folder"]
+#[ignore = "downloads about 2.6 GB into the real data folder"]
 fn installs_everything() {
 	let paths = Paths::new(data_dir().unwrap());
 	let installer = Installer::new(&paths);

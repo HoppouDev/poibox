@@ -7,6 +7,7 @@ use crate::{
 	scheduling::GpuPriority,
 };
 use poibox_fancify::Font;
+use poibox_setup::SpeechModel;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -14,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
 	/// Recording device name; empty or missing picks the first available one.
 	pub device: String,
+	/// Speech recognizer; each model keeps its downloaded files.
+	pub speech_model: SpeechModel,
 	/// Manual recording gain in dB, reflected in the input meter.
 	#[serde(deserialize_with = "deserialize_input_gain")]
 	pub input_gain_db: f32,
@@ -65,6 +68,7 @@ impl Default for Config {
 	fn default() -> Self {
 		Self {
 			device: String::new(),
+			speech_model: SpeechModel::default(),
 			input_gain_db: 0.0,
 			chatbox: true,
 			wait_for_sentence: true,
@@ -172,6 +176,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	// Every field differs from its default, so a field that isn't saved fails.
 	let config = Config {
 		device: "Recording device".into(),
+		speech_model: SpeechModel::ParakeetUltra,
 		input_gain_db: 12.0,
 		chatbox: false,
 		wait_for_sentence: false,
@@ -198,6 +203,7 @@ fn round_trips_every_option_and_fills_missing_fields() {
 	assert!(toml::from_str::<Config>(&text).unwrap() == config);
 	let partial: Config = toml::from_str("hand_to_talk = false").unwrap();
 	assert!(!partial.hand_to_talk);
+	assert_eq!(partial.speech_model, SpeechModel::Fourier);
 	assert_eq!(partial.input_gain_db, 0.0);
 	assert_eq!(partial.hand_distance_cm, 20.0);
 	assert_eq!(partial.font, Font::Magic);
@@ -219,6 +225,17 @@ fn round_trips_every_option_and_fills_missing_fields() {
 			..config.clone()
 		}
 	);
+	for speech_model in SpeechModel::ALL {
+		let selected = Config {
+			speech_model,
+			..config.clone()
+		};
+		let saved = toml::to_string(&selected).unwrap();
+		assert_eq!(
+			toml::from_str::<Config>(&saved).unwrap().speech_model,
+			speech_model
+		);
+	}
 	for font in Font::ALL {
 		let config = Config {
 			font,

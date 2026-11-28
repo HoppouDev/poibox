@@ -1,5 +1,5 @@
 //! Audio capture and speech recognition: Silero VAD splits speech into
-//! utterances and Moondream Parakeet Ultra (via sherpa-onnx) transcribes them.
+//! utterances and Fourier 2B or Parakeet Ultra (via sherpa-onnx) transcribes them.
 
 mod audio;
 
@@ -164,8 +164,8 @@ impl Drop for Listener {
 }
 
 /// Starts listening on the named device, calling `on_text(text, is_final)` as
-/// speech is recognised. `model_dir` holds a NeMo transducer model such as
-/// Parakeet TDT (encoder/decoder/joiner `.onnx` files and `tokens.txt`);
+/// speech is recognised. `model_dir` holds either the Fourier Qwen3-ASR export
+/// or Parakeet Ultra's encoder/decoder/joiner and `tokens.txt`;
 /// `silero_vad.onnx` must sit next to that directory. Audio is replaced by
 /// silence while `open()` is false, which also ends the current sentence.
 /// `on_activity` reports loading stages, detected speech and transcription,
@@ -359,6 +359,7 @@ fn transcribe(
 
 fn decode(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
 	let stream = recognizer.create_stream();
+	stream.set_option("language", "English");
 	stream.accept_waveform(RATE, samples);
 	recognizer.decode(&stream);
 	stream
@@ -577,19 +578,44 @@ fn input_meter_preserves_audio_and_holds_peaks_between_reads() {
 }
 
 fn recognizer(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizer> {
+	OfflineRecognizer::create(&recognizer_config(dir, provider)?)
+		.context("failed to load speech model")
+}
+
+fn recognizer_config(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecognizerConfig> {
 	let mut config = OfflineRecognizerConfig::default();
+	config.feat_config.sample_rate = RATE;
+	config.decoding_method = Some("greedy_search".into());
 	let model = &mut config.model_config;
-	let gpu = provider.split(':').next() != Some("cpu");
-	model.transducer.encoder = Some(model_file(dir, "encoder", gpu)?);
-	model.transducer.decoder = Some(model_file(dir, "decoder", gpu)?);
-	model.transducer.joiner = Some(model_file(dir, "joiner", gpu)?);
-	model.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
-	model.model_type = Some("nemo_transducer".into());
-	// Measured: 2→4 threads cut final decoding ~30%; more threads gave little.
 	model.num_threads = 4;
 	model.provider = Some(provider.into());
-	config.decoding_method = Some("greedy_search".into());
-	OfflineRecognizer::create(&config).context("failed to load speech model")
+	let gpu = provider.split(':').next() != Some("cpu");
+	let variant = if gpu { "q8" } else { "int8" };
+	if dir.join("tokens.txt").is_file() {
+		model.transducer.encoder = Some(model_file(dir, &format!("encoder.{variant}.onnx"))?);
+		model.transducer.decoder = Some(model_file(dir, &format!("decoder.{variant}.onnx"))?);
+		model.transducer.joiner = Some(model_file(dir, &format!("joiner.{variant}.onnx"))?);
+		model.tokens = Some(model_file(dir, "tokens.txt")?);
+		model.model_type = Some("nemo_transducer".into());
+		return Ok(config);
+	}
+	config.feat_config.feature_dim = 128;
+	model.qwen3_asr.conv_frontend = Some(model_file(dir, "conv_frontend.onnx")?);
+	model.qwen3_asr.encoder = Some(model_file(dir, &format!("encoder.{variant}.onnx"))?);
+	model.qwen3_asr.decoder = Some(model_file(dir, &format!("decoder.{variant}.onnx"))?);
+	for name in ["encoder", "decoder"] {
+		model_file(dir, &format!("{name}.{variant}.onnx.data"))?;
+	}
+	for name in [
+		"tokenizer/vocab.json",
+		"tokenizer/merges.txt",
+		"tokenizer/tokenizer_config.json",
+	] {
+		model_file(dir, name)?;
+	}
+	model.qwen3_asr.tokenizer = Some(dir.join("tokenizer").to_string_lossy().into_owned());
+	model.model_type = Some("qwen3_asr".into());
+	Ok(config)
 }
 
 fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
@@ -613,52 +639,107 @@ fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 	VoiceActivityDetector::create(&config, 30.0).context("failed to load VAD model")
 }
 
-/// GPU requires weight-only INT8; CPU prefers the upstream dynamic INT8 export.
-fn model_file(dir: &Path, prefix: &str, gpu: bool) -> anyhow::Result<String> {
-	if gpu {
-		let path = dir.join(format!("{prefix}.q8.onnx"));
-		anyhow::ensure!(
-			path.is_file(),
-			"{} not found; prepare GPU models in Downloads",
-			path.display()
-		);
-		return Ok(path.to_string_lossy().into_owned());
-	}
-	let mut files: Vec<_> = std::fs::read_dir(dir)
-		.with_context(|| format!("model directory {} not readable", dir.display()))?
-		.filter_map(|e| e.ok().map(|e| e.path()))
-		.filter(|p| {
-			p.file_name()
-				.and_then(|n| n.to_str())
-				.is_some_and(|n| n.starts_with(prefix) && n.ends_with(".onnx"))
-		})
-		.collect();
-	files.sort_by_key(|p| !p.to_string_lossy().ends_with(".int8.onnx"));
-	files
-		.first()
-		.map(|p| p.to_string_lossy().into_owned())
-		.with_context(|| format!("no {prefix}*.onnx in {}", dir.display()))
+fn model_file(dir: &Path, name: &str) -> anyhow::Result<String> {
+	let path = dir.join(name);
+	anyhow::ensure!(
+		path.is_file(),
+		"{} not found; install the selected speech model in Downloads",
+		path.display()
+	);
+	Ok(path.to_string_lossy().into_owned())
 }
 
 #[test]
-fn requires_weight_only_int8_for_gpu() {
-	let dir = std::env::temp_dir().join(format!("poibox-stt-model-files-{}", std::process::id()));
+fn parakeet_config_uses_transducer_and_requires_the_selected_variant() {
+	let dir = std::env::temp_dir().join(format!("poibox-parakeet-files-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).unwrap();
-	for name in ["encoder.fp16.onnx", "encoder.int8.onnx"] {
+	std::fs::write(dir.join("tokens.txt"), "").unwrap();
+	for (provider, variant) in [("cpu:/config", "int8"), ("webgpu:/config", "q8")] {
+		assert!(recognizer_config(&dir, provider).is_err());
+		for name in ["encoder", "decoder", "joiner"] {
+			std::fs::write(dir.join(format!("{name}.{variant}.onnx")), "").unwrap();
+		}
+		let config = recognizer_config(&dir, provider).unwrap();
+		assert_eq!(config.feat_config.feature_dim, 80);
+		assert_eq!(
+			config.model_config.model_type.as_deref(),
+			Some("nemo_transducer")
+		);
+		assert_eq!(config.model_config.provider.as_deref(), Some(provider));
+		assert!(
+			config
+				.model_config
+				.transducer
+				.encoder
+				.unwrap()
+				.ends_with(&format!("encoder.{variant}.onnx"))
+		);
+	}
+	std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fourier_config_requires_matching_cpu_or_gpu_weights_and_sidecars() {
+	let dir = std::env::temp_dir().join(format!("poibox-stt-model-files-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(dir.join("tokenizer")).unwrap();
+	let files = [
+		"conv_frontend.onnx",
+		"encoder.int8.onnx",
+		"decoder.int8.onnx",
+		"encoder.int8.onnx.data",
+		"decoder.int8.onnx.data",
+		"tokenizer/vocab.json",
+		"tokenizer/merges.txt",
+		"tokenizer/tokenizer_config.json",
+	];
+	for name in files {
 		std::fs::write(dir.join(name), "").unwrap();
 	}
-	assert!(model_file(&dir, "encoder", true).is_err());
-	std::fs::write(dir.join("encoder.q8.onnx"), "").unwrap();
+	for (provider, expected) in [("cpu", "cpu"), ("cpu:/config", "cpu:/config")] {
+		let config = recognizer_config(&dir, provider).unwrap();
+		assert_eq!(config.feat_config.feature_dim, 128);
+		assert_eq!(config.model_config.provider.as_deref(), Some(expected));
+		assert_eq!(config.model_config.model_type.as_deref(), Some("qwen3_asr"));
+		assert!(
+			config
+				.model_config
+				.qwen3_asr
+				.encoder
+				.unwrap()
+				.ends_with("encoder.int8.onnx")
+		);
+		assert_eq!(config.model_config.qwen3_asr.max_new_tokens, 128);
+	}
+	assert!(recognizer_config(&dir, "webgpu:/config").is_err());
+	for name in [
+		"encoder.q8.onnx",
+		"decoder.q8.onnx",
+		"encoder.q8.onnx.data",
+		"decoder.q8.onnx.data",
+	] {
+		std::fs::write(dir.join(name), "").unwrap();
+	}
+	let config = recognizer_config(&dir, "webgpu:/config").unwrap();
+	assert_eq!(
+		config.model_config.provider.as_deref(),
+		Some("webgpu:/config")
+	);
 	assert!(
-		model_file(&dir, "encoder", true)
+		config
+			.model_config
+			.qwen3_asr
+			.encoder
 			.unwrap()
 			.ends_with("encoder.q8.onnx")
 	);
-	assert!(
-		model_file(&dir, "encoder", false)
-			.unwrap()
-			.ends_with("encoder.int8.onnx")
-	);
+	std::fs::remove_file(dir.join("decoder.q8.onnx.data")).unwrap();
+	assert!(recognizer_config(&dir, "webgpu:/config").is_err());
+	for name in files {
+		std::fs::remove_file(dir.join(name)).unwrap();
+		assert!(recognizer_config(&dir, "cpu").is_err(), "missing {name}");
+		std::fs::write(dir.join(name), "").unwrap();
+	}
 	std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -699,16 +780,16 @@ fn captures_from_pipewire_default() {
 	assert!(level >= expected);
 }
 
-/// Needs the models and bundled Parakeet test wav in the data folder;
-/// run with `cargo test -p poibox_stt -- --ignored`.
+/// Needs models and POIBOX_TEST_WAV pointing to the public JFK "ask not" WAV;
+/// run with `cargo test -p poibox_stt transcribes_test_wav -- --ignored`.
 #[test]
-#[ignore]
+#[ignore = "needs models and POIBOX_TEST_WAV (JFK ask-not recording)"]
 fn transcribes_test_wav() {
 	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
 	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
 	paths.gpu = !provider.starts_with("cpu");
 	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
-	let wav = paths.speech().join("test_wavs/en.wav");
+	let wav = std::path::PathBuf::from(std::env::var("POIBOX_TEST_WAV").unwrap());
 	let wave = sherpa_onnx::Wave::read(wav.to_str().unwrap()).unwrap();
 	let samples = if wave.sample_rate() == RATE {
 		wave.samples().to_vec()

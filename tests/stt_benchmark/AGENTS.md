@@ -15,8 +15,10 @@ and GPU Normal (16 pending dispatches), not elevated/realtime scheduling.
 The historical baseline is 8eee5da (November 19, Linux/PipeWire, after Downloads).
 It has no GPU support. Compare its genuine CPU STT/TTS with current CPU and GPU;
 do not present a newly ported historical GPU implementation as an old release.
-The historical engine keeps Parakeet v2 INT8; current runs use Ultra CPU INT8
-or GPU Q8. Model paths are selected in `instrument.speech_directory`.
+The historical engine keeps Parakeet v2 INT8; current runs default to Fourier
+CPU INT8 or GPU Q8. Model paths are selected in `instrument.speech_directory`.
+Replay `--model PATH` also accepts Parakeet Ultra CPU/GPU directories; model
+hashes follow the directory's transducer or Qwen3-ASR layout.
 
 `instrument.py` exports historical/current source into target/stt-benchmark and
 inserts exact-anchor timing probes. Never alter algorithms or production code to
@@ -56,8 +58,8 @@ selected manifest and exact instrumented sources alongside the measurements.
 ## Offline WER checks
 
 `uv run python -m tests.stt_benchmark.replay RESULT_DIR` replays the dataset
-through the actual capture/downmix, streaming resampler, Silero VAD and Parakeet
-without audio devices or synthesis. `--gpu` uses the current Q8 model;
+through the actual capture/downmix, streaming resampler, Silero VAD and Fourier
+without audio devices or synthesis. `--gpu` selects Q8 recognition and GPU VAD;
 `--model PATH` selects a reference model, and `--manifest PATH` selects a saved
 subset. `--repeats N` defaults to two. One second of pre-roll and three seconds
 of silence follow each recording; VAD resets per clip, with no forced EOF flush.

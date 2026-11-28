@@ -43,6 +43,11 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   previous audio ends plus `chatbox_join_seconds` (default 3 s); otherwise it
   starts over. A sentence that would overflow 144 units starts a new page; the
   OSC pager scrolls one long sentence. Rate limiting can merge short sentences.
+- `speech_model` defaults to Fourier and saves `fourier` or `parakeet_ultra`.
+  Recording and Downloads share its selector, locked while starting, listening
+  or installing. `sync()` updates `Paths::speech_model` and recreates the
+  Installer immediately, so readiness, sizes and downloads follow the selection.
+  Startup passes the selected model directory to STT; both support CPU/GPU.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.
@@ -79,9 +84,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Linux WebGPU has no public queue-priority control. The Linux GPU setting
   controls submission batch size, not OS GPU priority. Keep that distinction
   explicit in the UI. Smaller batches improve scheduling opportunities but do
-  not guarantee VRChat frame timing. GPU models and Kokoro stay accelerated.
+  not guarantee VRChat frame timing. Both speech models, Kokoro and VAD stay accelerated.
 - `Paths::gpu` follows the compute device. Switching CPU/GPU recreates the
-  Installer, preserving both model sets. Device selection stays locked while
+  Installer, preserving both voice model sets and sharing the Fourier source
+  download. Device selection stays locked while
   listening or downloading; batch mode stays locked while listening. After the
   first GPU model startup,
   changing GPU adapter/batch settings requires restart because the plugin keeps

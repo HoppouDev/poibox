@@ -51,7 +51,7 @@ def report(output: Path, clips: list[Clip]) -> None:
         + (f"WER {errors / count:.2%}" if count else "no reference words")
         + f"; skipped {skipped}; noise-only false positives {false_positives}.",
         "",
-        "Actual capture/downmix with neutral manual gain → streaming resampler → Silero VAD → partial/final Parakeet decoding and cleanup. VAD resets per clip; one second of silence precedes each recording and three seconds follow it. No forced EOF flush. No audio devices, synthesis, GUI or OSC. Timings are accelerated processing times, not live latency; nested stages overlap. CPU nice 0; GPU Normal (16 dispatches).",
+        "Actual capture/downmix with neutral manual gain → streaming resampler → Silero VAD → partial/final speech decoding and cleanup. VAD resets per clip; one second of silence precedes each recording and three seconds follow it. No forced EOF flush. No audio devices, synthesis, GUI or OSC. Timings are accelerated processing times, not live latency; nested stages overlap. CPU nice 0; GPU Normal (16 dispatches).",
         "",
         "| Stage | Calls | Mean ms/call | Mean ms/trial |",
         "|---|---:|---:|---:|",
@@ -84,6 +84,26 @@ def report(output: Path, clips: list[Clip]) -> None:
             f"| {name} | {stage['calls']} | {stage['total_ms'] / stage['calls']:.4f} |"
         )
     (output / "report.md").write_text("\n".join(lines) + "\n")
+
+
+def model_files(model: Path, gpu: bool) -> list[Path]:
+    variant = "q8" if gpu else "int8"
+    files = [model.parent / "silero_vad.onnx"]
+    if (model / "tokens.txt").is_file():
+        files += [model / "tokens.txt"]
+        files += [
+            model / f"{part}.{variant}.onnx"
+            for part in ("encoder", "decoder", "joiner")
+        ]
+    else:
+        files += [model / "conv_frontend.onnx"]
+        files += [
+            model / f"{part}.{variant}.onnx{suffix}"
+            for part in ("encoder", "decoder")
+            for suffix in ("", ".data")
+        ]
+        files += sorted((model / "tokenizer").glob("*"))
+    return files
 
 
 def compile_replay(output: Path, gpu: bool) -> Path:
@@ -144,12 +164,7 @@ def run(
         / "poibox/models"
         / speech_directory(gpu=gpu)
     )
-    files = [
-        model / f"{part}.{'q8' if gpu else 'int8'}.onnx"
-        for part in ("encoder", "decoder", "joiner")
-    ]
-    files += [model / "tokens.txt", model.parent / "silero_vad.onnx"]
-    hashes = {str(path): sha256(path) for path in files}
+    hashes = {str(path): sha256(path) for path in model_files(model, gpu)}
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose an empty result directory")
     output.mkdir(parents=True, exist_ok=True)

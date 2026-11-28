@@ -125,6 +125,7 @@ impl Default for App {
 		let mut paths =
 			Paths::new(poibox_setup::data_dir().unwrap_or_else(|| "poibox-data".into()));
 		paths.gpu = config.compute_device.is_gpu();
+		paths.speech_model = config.speech_model;
 		let installer = Installer::new(&paths);
 		// One OSC connection, shared by the chatbox and Jarvis's avatar tools.
 		let chatbox = Arc::new(poibox_osc::Chatbox::new());
@@ -634,8 +635,11 @@ impl App {
 		if !self.config.speak || !self.config.voice_to_vrchat {
 			self.vrchat_output.lock().unwrap().take();
 		}
-		if self.paths.gpu != self.config.compute_device.is_gpu() {
+		if self.paths.gpu != self.config.compute_device.is_gpu()
+			|| self.paths.speech_model != self.config.speech_model
+		{
 			self.paths.gpu = self.config.compute_device.is_gpu();
+			self.paths.speech_model = self.config.speech_model;
 			self.installer = Installer::new(&self.paths);
 		}
 		let relaxed = Ordering::Relaxed;

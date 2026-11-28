@@ -1,6 +1,7 @@
 //! Weight-only INT8 MatMulNBits: WebGPU cannot accelerate the CPU INT8 exports.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, ensure};
@@ -9,7 +10,7 @@ use onnx_rs::ast::*;
 
 const BLOCK: usize = 32;
 
-pub(super) fn write(input: &Path, output: &Path) -> anyhow::Result<()> {
+pub(super) fn write(input: &Path, output: &Path, external_weights: bool) -> anyhow::Result<()> {
 	let bytes = std::fs::read(input).with_context(|| format!("reading {}", input.display()))?;
 	let model = onnx_rs::parse(&bytes)?;
 	let mut external = HashMap::new();
@@ -40,8 +41,30 @@ pub(super) fn write(input: &Path, output: &Path) -> anyhow::Result<()> {
 			external.insert(name.to_owned(), std::fs::read(path)?);
 		}
 	}
-	let quantized =
-		convert(&bytes, &external).with_context(|| format!("quantizing {}", input.display()))?;
+	let data_name = format!(
+		"{}.data",
+		output
+			.file_name()
+			.context("output filename missing")?
+			.to_string_lossy()
+	);
+	let data_path = output.with_file_name(&data_name);
+	let data_partial = data_path.with_added_extension("partial");
+	let mut data = if external_weights {
+		Some(std::fs::File::create(&data_partial)?)
+	} else {
+		None
+	};
+	let quantized = convert(
+		&bytes,
+		&external,
+		data.as_mut().map(|file| (data_name.as_str(), file)),
+	)
+	.with_context(|| format!("quantizing {}", input.display()))?;
+	if data.is_some() {
+		drop(data);
+		std::fs::rename(data_partial, data_path)?;
+	}
 	let partial = output.with_extension("onnx.partial");
 	std::fs::write(&partial, quantized)?;
 	std::fs::rename(partial, output)?;
@@ -66,7 +89,11 @@ fn external_entry<'a>(tensor: &TensorProto<'a>, key: &str) -> Option<&'a str> {
 		.map(|e| e.value)
 }
 
-fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+fn convert(
+	bytes: &[u8],
+	external: &HashMap<String, Vec<u8>>,
+	mut sidecar: Option<(&str, &mut std::fs::File)>,
+) -> anyhow::Result<Vec<u8>> {
 	let mut model = onnx_rs::parse(bytes)?;
 	let graph = model.graph.as_mut().context("ONNX graph missing")?;
 	for tensor in &mut graph.initializer {
@@ -99,6 +126,7 @@ fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<
 			raw,
 		);
 	}
+	let mut dynamic = dynamic_weights(graph)?;
 	let tensors: HashMap<_, _> = graph.initializer.iter().map(|t| (t.name(), t)).collect();
 	let aliases: HashMap<_, _> = graph
 		.node
@@ -109,7 +137,19 @@ fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<
 	let mut weights = Vec::new();
 	let mut cache = HashMap::new();
 	let mut replacements = Vec::new();
-	for node in &graph.node {
+	for (position, node) in graph.node.iter().enumerate() {
+		if let Some((weight, input)) = dynamic.remove(&position) {
+			let index =
+				if let Some(index) = weights.iter().position(|w: &Weight| w.name == weight.name) {
+					index
+				} else {
+					let index = weights.len();
+					weights.push(weight);
+					index
+				};
+			replacements.push(Some((index, input)));
+			continue;
+		}
 		let eligible = node.domain.is_empty()
 			&& match node.op_type {
 				OpType::MatMul => true,
@@ -156,12 +196,14 @@ fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<
 			cache.insert((name, transposed), index);
 			index
 		};
-		replacements.push(Some(index));
+		replacements.push(Some((index, node.input[0])));
 	}
 	for (node, replacement) in graph.node.iter_mut().zip(replacements) {
-		let Some(index) = replacement else { continue };
+		let Some((index, input)) = replacement else {
+			continue;
+		};
 		let weight = &weights[index];
-		let mut inputs = vec![node.input[0], &weight.name, &weight.scale_name];
+		let mut inputs = vec![input, &weight.name, &weight.scale_name];
 		if node.op_type == OpType::Gemm && node.input.len() > 2 && !node.input[2].is_empty() {
 			inputs.extend(["", "", node.input[2]]);
 		}
@@ -184,14 +226,20 @@ fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<
 		})
 		.collect();
 	}
-	// Shared weights often have Identity aliases; remove unused aliases before their weights.
+	// Prune unused aliases and dynamic quantization chains before their weights.
 	loop {
 		let mut used = HashSet::new();
 		used_inputs(graph, &mut used);
 		let previous = graph.node.len();
-		graph
-			.node
-			.retain(|n| n.op_type != OpType::Identity || n.output.iter().any(|o| used.contains(o)));
+		graph.node.retain(|n| {
+			!matches!(
+				n.op_type,
+				OpType::Identity
+					| OpType::DynamicQuantizeLinear
+					| OpType::MatMulInteger
+					| OpType::Cast | OpType::Mul
+			) || n.output.iter().any(|o| used.contains(o))
+		});
 		if graph.node.len() == previous {
 			break;
 		}
@@ -225,7 +273,228 @@ fn convert(bytes: &[u8], external: &HashMap<String, Vec<u8>>) -> anyhow::Result<
 			version: 1,
 		});
 	}
+	ensure!(
+		!graph.node.iter().any(|n| matches!(
+			n.op_type,
+			OpType::MatMulInteger | OpType::DynamicQuantizeLinear
+		)),
+		"unconverted CPU-only INT8 operators"
+	);
+	// Fourier's decoder exceeds protobuf's 2 GB limit when Q8 weights are embedded.
+	let mut ranges = Vec::new();
+	if let Some((_, file)) = sidecar.as_mut() {
+		let mut offset = 0_u64;
+		for tensor in &graph.initializer {
+			if let Some(raw) = tensor.as_raw().filter(|raw| raw.len() >= 1_048_576) {
+				file.write_all(raw)?;
+				ranges.push((tensor.name(), offset.to_string(), raw.len().to_string()));
+				offset += raw.len() as u64;
+			}
+		}
+	}
+	if let Some((name, _)) = sidecar {
+		for tensor in &mut graph.initializer {
+			if let Some((_, offset, length)) =
+				ranges.iter().find(|(key, _, _)| *key == tensor.name())
+			{
+				*tensor = TensorProto::from_raw(
+					tensor.name(),
+					tensor.dims().to_vec(),
+					tensor.data_type(),
+					&[],
+				)
+				.with_data_location(DataLocation::External)
+				.with_external_data(vec![
+					StringStringEntry {
+						key: "location",
+						value: name,
+					},
+					StringStringEntry {
+						key: "offset",
+						value: offset,
+					},
+					StringStringEntry {
+						key: "length",
+						value: length,
+					},
+				]);
+			}
+		}
+	}
 	Ok(onnx_rs::encode(&model))
+}
+
+/// Remove ORT's dynamic activation quantization and repack its constant INT8 weights.
+fn dynamic_weights<'a>(graph: &Graph<'a>) -> anyhow::Result<HashMap<usize, (Weight, &'a str)>> {
+	let producers: HashMap<_, _> = graph
+		.node
+		.iter()
+		.enumerate()
+		.flat_map(|(i, n)| n.output.iter().map(move |o| (*o, i)))
+		.collect();
+	let tensors: HashMap<_, _> = graph.initializer.iter().map(|t| (t.name(), t)).collect();
+	let mut consumers: HashMap<_, Vec<usize>> = HashMap::new();
+	for (i, node) in graph.node.iter().enumerate() {
+		for input in &node.input {
+			consumers.entry(*input).or_default().push(i);
+		}
+	}
+	let sole_consumer = |output| -> anyhow::Result<usize> {
+		let nodes = consumers
+			.get(output)
+			.context("quantized output has no consumer")?;
+		ensure!(
+			nodes.len() == 1,
+			"quantized intermediate has multiple consumers"
+		);
+		ensure!(
+			!graph.output.iter().any(|v| v.name == output),
+			"quantized intermediate is a graph output"
+		);
+		Ok(nodes[0])
+	};
+	let mut result = HashMap::new();
+	for node in &graph.node {
+		if node.op_type != OpType::MatMulInteger {
+			continue;
+		}
+		ensure!(
+			node.domain.is_empty() && node.input.len() == 4 && node.output.len() == 1,
+			"unsupported MatMulInteger layout"
+		);
+		let activation = &graph.node[*producers
+			.get(node.input[0])
+			.context("dynamic activation missing")?];
+		ensure!(
+			activation.op_type == OpType::DynamicQuantizeLinear
+				&& activation.input.len() == 1
+				&& activation.output.len() == 3
+				&& activation.output[0] == node.input[0]
+				&& activation.output[2] == node.input[2],
+			"unsupported activation quantization"
+		);
+		let cast = &graph.node[sole_consumer(node.output[0])?];
+		ensure!(
+			cast.op_type == OpType::Cast
+				&& cast.output.len() == 1
+				&& cast.attribute.iter().any(|a| a.name == "to" && a.i == 1),
+			"expected FLOAT cast after MatMulInteger"
+		);
+		let final_index = sole_consumer(cast.output[0])?;
+		let final_node = &graph.node[final_index];
+		ensure!(
+			final_node.op_type == OpType::Mul && final_node.input.len() == 2,
+			"expected output scale multiplication"
+		);
+		let scale_name = final_node
+			.input
+			.iter()
+			.find(|&&i| i != cast.output[0])
+			.context("output scale missing")?;
+		let scale_node = &graph.node[*producers
+			.get(scale_name)
+			.context("combined scales missing")?];
+		ensure!(
+			scale_node.op_type == OpType::Mul
+				&& scale_node.input.len() == 2
+				&& scale_node.input.contains(&activation.output[1]),
+			"unsupported scale multiplication"
+		);
+		let weight_scale = scale_node
+			.input
+			.iter()
+			.find(|&&i| i != activation.output[1])
+			.context("weight scale missing")?;
+		let tensor = tensors
+			.get(node.input[1])
+			.context("constant INT8 weight missing")?;
+		let scale = tensors
+			.get(weight_scale)
+			.context("constant weight scale missing")?;
+		let zero = tensors
+			.get(node.input[3])
+			.context("constant weight zero point missing")?;
+		ensure!(
+			tensor.dims().len() == 2,
+			"quantized MatMul weight must be a matrix"
+		);
+		let columns = usize::try_from(tensor.dims()[1])?;
+		let values = dequantize(tensor, scale, zero, columns)?;
+		let weight = pack(
+			&TensorProto::from_f32(tensor.name(), tensor.dims().to_vec(), values),
+			false,
+		)?;
+		ensure!(
+			result
+				.insert(final_index, (weight, activation.input[0]))
+				.is_none(),
+			"shared quantized output"
+		);
+	}
+	Ok(result)
+}
+
+fn quantized_values(tensor: &TensorProto<'_>) -> anyhow::Result<Vec<i16>> {
+	ensure!(
+		matches!(tensor.data_type(), DataType::Int8 | DataType::Uint8),
+		"expected 8-bit quantized tensor"
+	);
+	let signed = tensor.data_type() == DataType::Int8;
+	if let Some(raw) = tensor.as_raw() {
+		return Ok(raw
+			.iter()
+			.map(|&v| if signed { v as i8 as i16 } else { v as i16 })
+			.collect());
+	}
+	let values = tensor.as_i32().context("missing quantized data")?;
+	values
+		.iter()
+		.map(|&v| {
+			ensure!(
+				if signed {
+					(-128..=127).contains(&v)
+				} else {
+					(0..=255).contains(&v)
+				},
+				"invalid quantized value"
+			);
+			Ok(v as i16)
+		})
+		.collect()
+}
+
+fn dequantize(
+	tensor: &TensorProto<'_>,
+	scale: &TensorProto<'_>,
+	zero: &TensorProto<'_>,
+	columns: usize,
+) -> anyhow::Result<Vec<f32>> {
+	let values = quantized_values(tensor)?;
+	let scales = scale.as_f32().context("missing FP32 quantization scales")?;
+	let zeros = quantized_values(zero)?;
+	let count = tensor
+		.dims()
+		.iter()
+		.try_fold(1_usize, |total, &dim| {
+			total.checked_mul(usize::try_from(dim).ok()?)
+		})
+		.context("quantized dimensions overflow")?;
+	ensure!(
+		columns > 0
+			&& values.len() == count
+			&& (scales.len() == 1 || scales.len() == columns)
+			&& (zeros.len() == 1 || zeros.len() == columns)
+			&& scales.iter().all(|s| s.is_finite() && *s > 0.0),
+		"invalid quantized weights/scales"
+	);
+	Ok(values
+		.into_iter()
+		.enumerate()
+		.map(|(i, q)| {
+			(q - zeros[if zeros.len() == 1 { 0 } else { i % columns }]) as f32
+				* scales[if scales.len() == 1 { 0 } else { i % columns }]
+		})
+		.collect())
 }
 
 fn used_inputs<'a>(graph: &Graph<'a>, used: &mut HashSet<&'a str>) {
@@ -323,6 +592,174 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn converts_dynamic_int8_with_shared_activations_and_per_channel_zero_points() {
+		for signed in [false, true] {
+			let raw = if signed {
+				vec![255, 0, 1, 2, 3, 4]
+			} else {
+				vec![9, 20, 31, 12, 23, 34]
+			};
+			let zero = if signed {
+				vec![0, 1, 2]
+			} else {
+				vec![10, 21, 32]
+			};
+			let dtype = if signed {
+				DataType::Int8
+			} else {
+				DataType::Uint8
+			};
+			let mut graph = Graph {
+				node: vec![Node {
+					op_type: OpType::DynamicQuantizeLinear,
+					input: vec!["X"],
+					output: vec!["Xq", "Xs", "Xz"],
+					..Default::default()
+				}],
+				initializer: vec![
+					TensorProto::from_raw("W", vec![2, 3], dtype, &raw),
+					TensorProto::from_f32("Ws", vec![3], vec![0.5, 1.0, 2.0]),
+					TensorProto::from_raw("Wz", vec![3], dtype, &zero),
+				],
+				output: vec![
+					ValueInfo {
+						name: "Y",
+						..Default::default()
+					},
+					ValueInfo {
+						name: "Z",
+						..Default::default()
+					},
+				],
+				..Default::default()
+			};
+			assert_eq!(
+				dequantize(
+					&graph.initializer[0],
+					&graph.initializer[1],
+					&graph.initializer[2],
+					3
+				)
+				.unwrap(),
+				vec![-0.5, -1.0, -2.0, 1.0, 2.0, 4.0]
+			);
+			for (integer, cast, scale, output) in [("Yi", "Yf", "Ys", "Y"), ("Zi", "Zf", "Zs", "Z")]
+			{
+				graph.node.extend([
+					Node {
+						op_type: OpType::MatMulInteger,
+						input: vec!["Xq", "W", "Xz", "Wz"],
+						output: vec![integer],
+						..Default::default()
+					},
+					Node {
+						op_type: OpType::Cast,
+						input: vec![integer],
+						output: vec![cast],
+						attribute: vec![Attribute {
+							name: "to",
+							i: 1,
+							r#type: AttributeType::Int,
+							..Default::default()
+						}],
+						..Default::default()
+					},
+					Node {
+						op_type: OpType::Mul,
+						input: vec!["Xs", "Ws"],
+						output: vec![scale],
+						..Default::default()
+					},
+					Node {
+						op_type: OpType::Mul,
+						input: vec![cast, scale],
+						output: vec![output],
+						..Default::default()
+					},
+				]);
+			}
+			let mut model = Model {
+				graph: Some(graph),
+				..Default::default()
+			};
+			let bytes = convert(&onnx_rs::encode(&model), &HashMap::new(), None).unwrap();
+			let graph = onnx_rs::parse(&bytes).unwrap().graph.unwrap();
+			assert_eq!(graph.node.len(), 2);
+			assert!(
+				graph
+					.node
+					.iter()
+					.all(|n| n.op_type.as_str() == "MatMulNBits" && n.input[0] == "X")
+			);
+			assert_eq!(
+				graph.initializer.len(),
+				2,
+				"shared matrix must be packed once"
+			);
+			let data = graph.initializer[0].as_raw().unwrap();
+			let scales = graph.initializer[1].as_f32().unwrap();
+			for (column, expected) in [[-0.5, 1.0], [-1.0, 2.0], [-2.0, 4.0]].iter().enumerate() {
+				for (row, expected) in expected.iter().enumerate() {
+					let value = (data[column * BLOCK + row] as f32 - 128.0) * scales[column];
+					assert!((value - expected).abs() <= scales[column] * 0.501);
+				}
+			}
+			model.graph.as_mut().unwrap().node[2].attribute[0].i = 10;
+			assert!(
+				convert(&onnx_rs::encode(&model), &HashMap::new(), None).is_err(),
+				"unsupported cast must fail"
+			);
+		}
+	}
+
+	#[test]
+	fn writes_large_q8_weights_to_checked_external_ranges() {
+		let dir = std::env::temp_dir().join(format!("poibox-q8-sidecar-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let input = dir.join("input.onnx");
+		let output = dir.join("output.onnx");
+		let model = Model {
+			graph: Some(Graph {
+				node: vec![Node {
+					op_type: OpType::MatMul,
+					input: vec!["X", "W"],
+					output: vec!["Y"],
+					..Default::default()
+				}],
+				initializer: vec![TensorProto::from_f32(
+					"W",
+					vec![1024, 1024],
+					vec![1.0; 1024 * 1024],
+				)],
+				output: vec![ValueInfo {
+					name: "Y",
+					..Default::default()
+				}],
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		std::fs::write(&input, onnx_rs::encode(&model)).unwrap();
+		write(&input, &output, true).unwrap();
+		let bytes = std::fs::read(&output).unwrap();
+		assert!(bytes.len() < 1_048_576);
+		let graph = onnx_rs::parse(&bytes).unwrap().graph.unwrap();
+		let tensor = &graph.initializer[0];
+		assert_eq!(tensor.data_location(), DataLocation::External);
+		assert_eq!(external_entry(tensor, "location"), Some("output.onnx.data"));
+		let data = std::fs::read(output.with_added_extension("data")).unwrap();
+		assert_eq!(
+			external_entry(tensor, "length")
+				.unwrap()
+				.parse::<usize>()
+				.unwrap(),
+			data.len()
+		);
+		assert_eq!(data.len(), 1024 * 1024);
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
 	fn quantizes_external_weights_and_embeds_retained_tensors() {
 		let external_tensor = |name, dims, offset, length| {
 			TensorProto::from_raw(name, dims, DataType::Float, &[])
@@ -372,7 +809,7 @@ mod tests {
 			.flat_map(f32::to_le_bytes)
 			.collect();
 		let mut external = HashMap::from([("encoder.weights".into(), data)]);
-		let converted = convert(&bytes, &external).unwrap();
+		let converted = convert(&bytes, &external, None).unwrap();
 		let graph = onnx_rs::parse(&converted).unwrap().graph.unwrap();
 		assert_eq!(graph.node[0].op_type.as_str(), "MatMulNBits");
 		assert!(
@@ -393,8 +830,8 @@ mod tests {
 			&[3.0]
 		);
 		external.get_mut("encoder.weights").unwrap().truncate(12);
-		assert!(convert(&bytes, &external).is_err());
-		assert!(convert(&bytes, &HashMap::new()).is_err());
+		assert!(convert(&bytes, &external, None).is_err());
+		assert!(convert(&bytes, &HashMap::new(), None).is_err());
 
 		let directory = std::env::temp_dir().join(format!(
 			"poibox-external-{}-{}",
@@ -414,7 +851,7 @@ mod tests {
 		)
 		.unwrap();
 		std::fs::write(&output, b"previous output").unwrap();
-		assert!(write(&input, &output).is_err());
+		assert!(write(&input, &output, false).is_err());
 		assert_eq!(std::fs::read(&output).unwrap(), b"previous output");
 		let bad =
 			external_tensor("W", vec![1], "0", "4").with_external_data(vec![StringStringEntry {
@@ -430,7 +867,7 @@ mod tests {
 		};
 		std::fs::write(&input, onnx_rs::encode(&bad_model)).unwrap();
 		assert!(
-			write(&input, &output)
+			write(&input, &output, false)
 				.unwrap_err()
 				.to_string()
 				.contains("beside the model")
@@ -522,7 +959,7 @@ mod tests {
 			}),
 			..Default::default()
 		};
-		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new()).unwrap();
+		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new(), None).unwrap();
 		let result = onnx_rs::parse(&bytes).unwrap();
 		assert_eq!(result.graph.unwrap().initializer[0].name(), "W");
 	}
@@ -571,7 +1008,7 @@ mod tests {
 			}],
 			..Default::default()
 		};
-		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new()).unwrap();
+		let bytes = convert(&onnx_rs::encode(&model), &HashMap::new(), None).unwrap();
 		let result = onnx_rs::parse(&bytes).unwrap();
 		assert_eq!(result.metadata_props, model.metadata_props);
 		let graph = result.graph.unwrap();

@@ -67,7 +67,7 @@ def report(directory: Path, clips: list[Clip]) -> Path:
     lines = [
         "# Whole-system speech benchmark",
         "",
-        "Input WAV → private 48 kHz PipeWire playback/capture → downmix/gain/gate/queue → resampling → Silero VAD (including endpoint wait) → Parakeet partial/final decode and cleanup → final callback → Kokoro phonemization/inference → resampling and private playback queue.",
+        "Input WAV → private 48 kHz PipeWire playback/capture → downmix/gain/gate/queue → resampling → Silero VAD (including endpoint wait) → speech recognition partial/final decode and cleanup → final callback → Kokoro phonemization/inference → resampling and private playback queue.",
         "",
         "Round trip starts at the first dataset frame's CPAL-predicted playback timestamp and ends when synthesized audio is first queued for playback: the first sentence for the current streaming engine, the complete waveform for the historical engine. It includes the recording's duration. It does **not** include listening to the generated speech through to its end. Models load before the clock; initialization is reported separately. Clock resolution/transport accuracy is limited by CPAL/PipeWire timestamps and buffer scheduling.",
         "",

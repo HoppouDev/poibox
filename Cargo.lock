@@ -4789,6 +4789,7 @@ dependencies = [
  "half",
  "libloading 0.8.9",
  "onnx-rs",
+ "serde",
  "sha2",
  "tar",
  "tracing",

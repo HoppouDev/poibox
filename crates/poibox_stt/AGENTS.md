@@ -8,14 +8,20 @@ Audio capture and speech recognition with sherpa-onnx.
   gets partials and finished sentences.
 - `on_activity(Activity)` reports model loading, recording device initialization,
   waiting, detected speech, and partial/final transcription. It runs even when
-  the app suppresses partial text. The bundled WAV test verifies those transitions.
+  the app suppresses partial text. The ignored JFK WAV test verifies those
+  transitions.
 - Pipeline: cpal input, downmix to mono, `LinearResampler` to 16 kHz, Silero
-  VAD, then Moondream Parakeet Ultra 0.6B (`nemo_transducer`, greedy).
-  CPU prefers INT8;
-  GPU requires `encoder.q8.onnx`, `decoder.q8.onnx` and `joiner.q8.onnx`, prepared
-  from the separate FP32 download. Matrix weights use WebGPU-compatible INT8;
-  other operators retain their precision. There is no fallback to CPU INT8 files.
-- The selected inference provider is passed to both Parakeet and Silero VAD.
+  VAD, then Fourier 2B (`qwen3_asr`, 128-bin features) or Parakeet Ultra
+  (`nemo_transducer`, 80-bin features), both greedy. The selected directory's
+  `tokens.txt` identifies Parakeet; otherwise it must contain the Fourier export.
+  Parakeet loads exact `encoder/decoder/joiner.int8.onnx` on CPU or `*.q8.onnx`
+  on GPU, plus tokens. Its CPU and GPU downloads remain separate.
+  Fourier's official INT8 encoder/decoder and GPU `*.q8.onnx` variants need their
+  `.onnx.data` sidecars and matching tokenizer directory. GPU requires Q8 files;
+  there is no fallback to CPU INT8. The stream language option forces English
+  for Fourier to reduce silence hallucinations; Parakeet ignores that option.
+  Fourier uses sherpa's 512-token context and 128-new-token defaults.
+- The selected inference provider is passed to the recognizer and Silero VAD.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
@@ -64,8 +70,8 @@ Audio capture and speech recognition with sherpa-onnx.
   `user_replacements.yaml` (MIT).
 - Stream errors: `Xrun` (buffer under/overrun) is only logged; anything else
   is reported through `Listener::error()` and the app stops listening.
-- `transcribes_test_wav` is ignored; it uses the model archive's bundled
-  `test_wavs/en.wav` and checks the final "ask not" transcript.
+- `transcribes_test_wav` is ignored; it requires `POIBOX_TEST_WAV` pointing
+  to the public JFK WAV and checks the final "ask not" transcript.
 - Ignored `preserves_recorded_sentence_openings` accepts `POIBOX_TEST_WAV`
   (a local mono 16 kHz WAV), `POIBOX_TEST_OPENING` (the repeated opening word)
   and the same provider selector. It compares opening

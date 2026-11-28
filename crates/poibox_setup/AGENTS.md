@@ -4,24 +4,33 @@ Downloads what poibox needs into the data folder
 (`dirs::data_local_dir()/poibox`, e.g. `%LOCALAPPDATA%\poibox` on Windows or
 `~/.local/share/poibox` on Linux).
 
-- `Part`: Parakeet, Silero VAD, Kokoro and eSpeak NG, each with its URL,
-  display size, install check and installer. `Paths` gives where each lives;
+- `Part`: selectable Fourier/Parakeet Ultra, Silero VAD, Kokoro and eSpeak NG,
+  each with its URL, display size, install check and installer. `Paths` gives
+  where each lives;
   the app passes those to `poibox_stt` and `poibox_tts`.
-- `Paths::gpu` defaults to false. GPU mode selects separate FP32 Parakeet Ultra
-  and full-precision Kokoro directories, URLs, hashes and displayed sizes; CPU
-  models remain installed. Silero and eSpeak are shared between both modes.
-  Ultra CPU uses the sherpa-onnx INT8 release archive and its GitHub asset digest.
-  GPU uses the upstream FP32 Hugging Face export pinned by revision and per-file
-  SHA-256 in `ultra.rs`, including its external `encoder.weights`, vocabulary,
-  attribution README and English test WAV. Downloads stream into a partial
-  directory; only fully verified files are published before Q8 conversion.
-  The new Ultra directories deliberately do not reuse v2 models.
-- GPU installation then writes atomic `*.q8.onnx` variants using `quantize.rs`:
-  constant MatMul/Gemm weights become block-32 weight-only INT8 MatMulNBits;
+- `Paths::gpu` defaults to false. Fourier speech uses the same official CPU
+  INT8 source bundle in both modes; GPU mode also prepares separate Q8
+  encoder/decoder files and selects full-precision Kokoro separately.
+  Silero and eSpeak are also shared. Fourier's Hugging Face export is pinned by
+  revision and per-file SHA-256 in `fourier.rs`, including external weights,
+  tokenizer and attribution README. Downloads stream into a partial directory;
+  only a fully verified bundle is published. Installation requires every file.
+- `SpeechModel` is the shared serialized model choice, default Fourier.
+  `Paths::speech_model` selects model directories independently of `gpu`.
+  Parakeet Ultra reuses its original CPU INT8 and GPU directories. CPU uses
+  the pinned release archive; GPU uses the revision/hash-pinned FP32 files
+  in `ultra.rs` and converts encoder/decoder/joiner to embedded Q8 models.
+  Switching preserves both downloads and shared VAD/voice components.
+- GPU installation writes `*.q8.onnx` variants using `quantize.rs`:
+  Fourier dynamic INT8 MatMul chains are replaced with weight-only INT8, removing
+  activation quantization and repacking dequantized constant weights. Its GPU
+  graphs keep large initializers in `.onnx.data` sidecars to stay under protobuf's
+  2 GB limit. The original Gather embedding remains quantized. Full-precision
+  Kokoro constant MatMul/Gemm weights become block-32 weight-only INT8 MatMulNBits;
   other operators retain their precision. Identity aliases are resolved and
   unreferenced floating-point weights are pruned. Metadata is preserved.
   External FP32 initializers are resolved with checked offsets/lengths from
-  files beside the model, then embedded in Q8 outputs; escaping paths are rejected.
+  files beside the model; escaping paths are rejected.
   Existing source downloads are converted without downloading again. Original
   files stay available as references; GPU installation requires all Q8 outputs.
   `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
@@ -49,6 +58,6 @@ Downloads what poibox needs into the data folder
   `libespeak-ng.so.1`. It has zero download size; attempting to install it
   reports the package requirement without downloading a Windows MSI.
 - `installs_espeak` (13 MB, temp folder) and `installs_everything` (about
-  635 MB, real data folder) are ignored tests. `installs_speech_model` downloads
-  only speech; set `POIBOX_TEST_GPU=1` for GPU, and `XDG_DATA_HOME` on Linux to
+  2.6 GB, real data folder) are ignored tests. `installs_speech_model` downloads
+  only speech; set `XDG_DATA_HOME` on Linux to
   isolate validation downloads from the app's data.
