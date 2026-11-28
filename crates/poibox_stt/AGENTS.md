@@ -2,14 +2,16 @@
 
 Audio capture and speech recognition with sherpa-onnx.
 
-- `start(device, model_dir, provider, gain_db, open, on_text, on_activity)`
+- `start(device, model_dir, provider, gain_db, open, interim, on_text, on_activity)`
   returns a `Listener`;
   dropping it stops the stream and the worker thread. `on_text(text, is_final)`
   gets partials and finished sentences.
 - `on_activity(Activity)` reports model loading, recording device initialization,
-  waiting, detected speech, and partial/final transcription. It runs even when
-  the app suppresses partial text. The ignored JFK WAV test verifies those
-  transitions.
+  waiting, detected speech, and partial/final transcription. `interim()` is
+  checked live before partial inference; false skips that work entirely.
+  The ignored JFK WAV test verifies activity transitions. The ignored
+  `interim_decoding_follows_live_setting_without_changing_finals` replays one
+  recording with partials disabled, enabled, then disabled in the same session.
 - Pipeline: cpal input, downmix to mono, `LinearResampler` to 16 kHz, Silero
   VAD, then Fourier 2B (`qwen3_asr`, 128-bin features) or Parakeet Ultra
   (`nemo_transducer`, 80-bin features), both greedy. The selected directory's
@@ -21,7 +23,8 @@ Audio capture and speech recognition with sherpa-onnx.
   there is no fallback to CPU INT8. The stream language option forces English
   for Fourier to reduce silence hallucinations; Parakeet ignores that option.
   Fourier uses sherpa's 512-token context and 128-new-token defaults.
-- The selected inference provider is passed to the recognizer and Silero VAD.
+- The selected inference provider is passed to the recognizer. Silero VAD
+  always uses one CPU thread: its tiny windows run faster without GPU dispatch.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.

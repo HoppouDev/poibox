@@ -445,12 +445,14 @@ impl App {
 					.transpose()?;
 				*speaker.lock().unwrap() = playback.as_ref().map(poibox_tts::Playback::speaker);
 				let activity_ctx = ctx.clone();
+				let interim_enabled = wait_for_sentence.clone();
 				poibox_stt::start(
 					&device,
 					&model_dir,
 					provider,
 					input_gain_db,
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
+					move || !interim_enabled.load(Ordering::Relaxed),
 					move |mut text, is_final| {
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;

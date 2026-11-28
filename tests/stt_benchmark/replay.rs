@@ -27,7 +27,7 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
 	let job: Job = serde_json::from_slice(&std::fs::read(path)?)?;
 	bench_metrics::reset();
 	let recognizer = super::recognizer(&job.model, &job.provider)?;
-	let vad = super::vad(&job.model.parent().unwrap().join("silero_vad.onnx"), &job.provider)?;
+	let vad = super::vad(&job.model.parent().unwrap().join("silero_vad.onnx"))?;
 	std::fs::write(job.output.with_extension("initialization.json"), serde_json::to_vec_pretty(&bench_metrics::finish().0)?)?;
 	let mut rows = Vec::new();
 	for repeat in 1..=job.repeats {
@@ -49,7 +49,7 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
 				let (mono, _) = super::capture(input, 1, || true, &meter, 1.0);
 				bench_metrics::measure("resample_input", || resampler.resample(&mono, false))
 			});
-			super::transcribe(&recognizer, &vad, chunks, |text, final_text| {
+			super::transcribe(&recognizer, &vad, chunks, || true, |text, final_text| {
 				bench_metrics::text(&text, final_text);
 				if final_text { finals.push(text); }
 			}, |_| {});

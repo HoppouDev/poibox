@@ -31,7 +31,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   state, so a cancelled worker cannot overwrite a later run's indicator.
 - Settings the listener thread reads while running (push to talk, chatbox on,
   wait for sentence, hand, distance) are mirrored into atomics by `sync()` every
-  frame. Devices, models and speaking are locked while running.
+  frame. Wait for sentence skips interim recognition before inference, and its
+  live toggle resumes partials without restarting. Devices, models and speaking
+  are locked while running. VAD stays on CPU even when recognition and synthesis
+  use the selected GPU.
 - `poi.rs`: a final that is only "poi" (case/punctuation ignored) plays a
   random supported file from `poi_sound_folder` through `Playback::play_sound`
   instead of speaking. The folder is mirrored live; the rfd folder dialog runs
@@ -84,7 +87,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
 - Linux WebGPU has no public queue-priority control. The Linux GPU setting
   controls submission batch size, not OS GPU priority. Keep that distinction
   explicit in the UI. Smaller batches improve scheduling opportunities but do
-  not guarantee VRChat frame timing. Both speech models, Kokoro and VAD stay accelerated.
+  not guarantee VRChat frame timing. Both speech models and Kokoro stay accelerated;
+  VAD runs on CPU.
 - `Paths::gpu` follows the compute device. Switching CPU/GPU recreates the
   Installer, preserving both voice model sets and sharing the Fourier source
   download. Device selection stays locked while
@@ -92,9 +96,10 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   first GPU model startup,
   changing GPU adapter/batch settings requires restart because the plugin keeps
   context zero alive. Block model loading until restarted; CPU remains usable.
-- `wait_for_sentence` defaults to true, including for older configs. The STT
-  callback ignores partials before updating either OSC or the preview; disabling
-  it restores live updates. Finality comes from VAD rather than punctuation.
+- `wait_for_sentence` defaults to true, including for older configs. It skips
+  partial inference; the STT callback also discards any partial already in flight
+  when enabled. Disabling it restores live updates. Finality comes from VAD
+  rather than punctuation.
   After 15 s VAD prefers a quicker endpoint; this is not a hard segment cap.
   TTS always receives only finals.
 - The chatbox font is saved as `Config::font` and mirrored into a mutex by

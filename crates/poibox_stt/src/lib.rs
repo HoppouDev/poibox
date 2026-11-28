@@ -169,16 +169,18 @@ impl Drop for Listener {
 /// `silero_vad.onnx` must sit next to that directory. Audio is replaced by
 /// silence while `open()` is false, which also ends the current sentence.
 /// `on_activity` reports loading stages, detected speech and transcription,
-/// including partials that the caller may choose not to display.
+/// and `interim()` controls whether partials are decoded, checked live before inference.
 /// `gain_db` sets initial manual input gain; the input meter shows the adjusted signal.
 ///
 /// Loading the models takes seconds, so call this off the UI thread.
+#[expect(clippy::too_many_arguments)]
 pub fn start(
 	device_name: &str,
 	model_dir: &Path,
 	provider: &str,
 	gain_db: f32,
 	open: impl Fn() -> bool + Send + 'static,
+	interim: impl Fn() -> bool + Send + 'static,
 	mut on_text: impl FnMut(String, bool) + Send + 'static,
 	on_activity: impl Fn(Activity) + Send + 'static,
 ) -> anyhow::Result<Listener> {
@@ -187,13 +189,10 @@ pub fn start(
 	on_activity(Activity::Processing(
 		"Loading voice activity detection model",
 	));
-	let vad = vad(
-		&model_dir
-			.parent()
-			.unwrap_or(model_dir)
-			.join("silero_vad.onnx"),
-		provider,
-	)?;
+	let vad = vad(&model_dir
+		.parent()
+		.unwrap_or(model_dir)
+		.join("silero_vad.onnx"))?;
 	on_activity(Activity::Processing("Initializing recording device"));
 	let device = cpal::default_host()
 		.input_devices()?
@@ -261,6 +260,7 @@ pub fn start(
 			&recognizer,
 			&vad,
 			chunks,
+			interim,
 			|text, is_final| {
 				if still_running.load(Ordering::Relaxed) {
 					on_text(text, is_final);
@@ -284,6 +284,7 @@ fn transcribe(
 	recognizer: &OfflineRecognizer,
 	vad: &VoiceActivityDetector,
 	chunks: impl IntoIterator<Item = Vec<f32>>,
+	interim: impl Fn() -> bool,
 	mut on_text: impl FnMut(String, bool),
 	on_activity: impl Fn(Activity),
 ) {
@@ -334,7 +335,7 @@ fn transcribe(
 			since_partial += chunk.len();
 			active += chunk.len();
 			// Waits out pauses: they are usually the end, where the final follows.
-			if since_partial >= PARTIAL_EVERY && !paused {
+			if since_partial >= PARTIAL_EVERY && !paused && interim() {
 				since_partial = 0;
 				emit(&audio.interim(start), false);
 			}
@@ -618,7 +619,7 @@ fn recognizer_config(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecogn
 	Ok(config)
 }
 
-fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
+fn vad(path: &Path) -> anyhow::Result<VoiceActivityDetector> {
 	anyhow::ensure!(path.is_file(), "VAD model {} not found", path.display());
 	let config = VadModelConfig {
 		silero_vad: SileroVadModelConfig {
@@ -633,7 +634,8 @@ fn vad(path: &Path, provider: &str) -> anyhow::Result<VoiceActivityDetector> {
 		},
 		sample_rate: RATE,
 		num_threads: 1,
-		provider: Some(provider.into()),
+		// Tiny VAD windows cost more to dispatch to WebGPU than to run on CPU.
+		provider: Some("cpu".into()),
 		..Default::default()
 	};
 	VoiceActivityDetector::create(&config, 30.0).context("failed to load VAD model")
@@ -798,7 +800,7 @@ fn transcribes_test_wav() {
 			.unwrap()
 			.resample(wave.samples(), true)
 	};
-	let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+	let vad = vad(&paths.data.join("models/silero_vad.onnx")).unwrap();
 	// 100 ms chunks plus trailing silence, as a recording device would deliver.
 	let chunk = RATE as usize / 10;
 	let chunks = samples
@@ -811,6 +813,7 @@ fn transcribes_test_wav() {
 		&recognizer,
 		&vad,
 		chunks,
+		|| true,
 		|text, is_final| heard.push((text, is_final)),
 		|next| activity.borrow_mut().push(next),
 	);
@@ -826,6 +829,63 @@ fn transcribes_test_wav() {
 		"heard {heard:?}"
 	);
 	assert!(heard.iter().any(|(_, f)| !f), "no live text in {heard:?}");
+}
+
+#[test]
+#[ignore = "needs models and POIBOX_TEST_WAV with more than 1.5 seconds of speech"]
+fn interim_decoding_follows_live_setting_without_changing_finals() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "cpu".into());
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = !provider.starts_with("cpu");
+	let recognizer = recognizer(&paths.speech(), &provider).unwrap();
+	let vad = vad(&paths.data.join("models/silero_vad.onnx")).unwrap();
+	let wave = sherpa_onnx::Wave::read(&std::env::var("POIBOX_TEST_WAV").unwrap()).unwrap();
+	let samples = if wave.sample_rate() == RATE {
+		wave.samples().to_vec()
+	} else {
+		LinearResampler::create(wave.sample_rate(), RATE)
+			.unwrap()
+			.resample(wave.samples(), true)
+	};
+	let interim = AtomicBool::new(false);
+	let chunk = RATE as usize / 100;
+	let chunks = [false, true, false].into_iter().flat_map(|enabled| {
+		let interim = &interim;
+		samples
+			.chunks(chunk)
+			.map(<[f32]>::to_vec)
+			.chain(std::iter::repeat_n(vec![0.0; chunk], 200))
+			.inspect(move |_| {
+				interim.store(enabled, Ordering::Relaxed);
+			})
+	});
+	let mut finals = Vec::new();
+	let partials = std::cell::Cell::new(0);
+	transcribe(
+		&recognizer,
+		&vad,
+		chunks,
+		|| interim.load(Ordering::Relaxed),
+		|text, is_final| {
+			if is_final {
+				finals.push(text);
+			} else {
+				assert!(interim.load(Ordering::Relaxed));
+			}
+		},
+		|activity| {
+			if activity == Activity::Processing(INTERIM) {
+				assert!(
+					interim.load(Ordering::Relaxed),
+					"disabled partial reached inference"
+				);
+				partials.set(partials.get() + 1);
+			}
+		},
+	);
+	assert!(partials.get() > 0, "no interim inference after enabling");
+	assert_eq!(finals.len(), 3, "expected one final per copy: {finals:?}");
+	assert!(finals.iter().all(|text| text == &finals[0]), "{finals:?}");
 }
 
 /// Compare VAD boundaries with the complete recording, without capture or output.
@@ -861,7 +921,7 @@ fn preserves_recorded_sentence_openings() {
 		"opening word missing from full recording: {reference}"
 	);
 	for chunk in [85, RATE as usize / 10] {
-		let vad = vad(&paths.data.join("models/silero_vad.onnx"), &provider).unwrap();
+		let vad = vad(&paths.data.join("models/silero_vad.onnx")).unwrap();
 		let chunks = wave
 			.samples()
 			.chunks(chunk)
@@ -875,6 +935,7 @@ fn preserves_recorded_sentence_openings() {
 			&recognizer,
 			&vad,
 			chunks,
+			|| true,
 			|text, final_| {
 				if final_ {
 					heard.push(text);

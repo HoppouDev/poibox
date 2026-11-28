@@ -1,4 +1,4 @@
-//! One explicitly selected compute adapter for recognition, VAD and synthesis.
+//! One explicitly selected compute adapter for recognition and synthesis; VAD stays on CPU.
 
 use std::io::Write;
 

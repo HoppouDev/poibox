@@ -31,7 +31,9 @@ handoff. It creates private PipeWire sinks and remapped sources, replays dataset
 WAVs in real time, captures through CPAL, and cleans up only its own modules.
 No audio goes to system playback or VRChat and system defaults are checked.
 Synthesis is explicitly enabled; the hand gate is held open so no headset is
-required. VAD, partial decoding and model selection use engine defaults;
+required. Current runs disable partial decoding, matching the app's default
+Wait for sentence setting; historical runs retain their original behavior.
+VAD and model selection use engine defaults;
 manual input gain is neutral (0 dB). Its cost is included in capture/downmix.
 The GUI and OSC path are excluded; chatbox truncation is not ASR accuracy.
 
@@ -59,7 +61,8 @@ selected manifest and exact instrumented sources alongside the measurements.
 
 `uv run python -m tests.stt_benchmark.replay RESULT_DIR` replays the dataset
 through the actual capture/downmix, streaming resampler, Silero VAD and Fourier
-without audio devices or synthesis. `--gpu` selects Q8 recognition and GPU VAD;
+without audio devices or synthesis. `--gpu` selects Q8 recognition; VAD always
+runs on CPU. Replay keeps partial decoding enabled to exercise that path;
 `--model PATH` selects a reference model, and `--manifest PATH` selects a saved
 subset. `--repeats N` defaults to two. One second of pre-roll and three seconds
 of silence follow each recording; VAD resets per clip, with no forced EOF flush.

@@ -243,6 +243,7 @@ fn main() -> anyhow::Result<()> {
 		&job.provider,
 		0.0,
 		|| true,
+		|| false,
 		on_text,
 		|_| {},
 	)?;
