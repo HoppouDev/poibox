@@ -2,10 +2,12 @@
 
 mod fourier;
 mod gpu_cache;
+mod model_cache;
 mod quantize;
 mod ultra;
 
 pub use gpu_cache::prepare as prepare_fourier_gpu_cache;
+pub use model_cache::{CachedModel, ModelCache};
 
 use std::collections::VecDeque;
 use std::fs;

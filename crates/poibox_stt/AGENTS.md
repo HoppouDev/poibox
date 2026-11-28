@@ -46,6 +46,11 @@ Audio capture and speech recognition with sherpa-onnx.
   applies backpressure to VAD; capture remains nonblocking. Offline `transcribe`
   replays the same segmentation synchronously for deterministic accuracy tests.
   Activity combines capture state with the decoder's processing state.
+- Start leases the recognizer from one process-wide model cache. Stop ends
+  capture/queued decoding and returns the recognizer after in-flight inference;
+  the next Start reuses it when model files and compute settings match. VAD and
+  audio history are fresh per session. A restart cannot allocate a second STT
+  model while the previous worker is still running.
 - The capture downmix applies manual gain (-20..+30 dB, default 0) and measures
   the resulting mono peak before gating, in the same sample pass. Samples clip
   at ±1. `Listener::set_input_gain()` updates an atomic linear multiplier;

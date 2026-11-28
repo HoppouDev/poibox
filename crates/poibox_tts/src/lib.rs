@@ -9,7 +9,7 @@ pub use vrchat::VrchatOutput;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -47,6 +47,15 @@ pub struct Playback {
 	tx: mpsc::Sender<Utterance>,
 	/// Voice code the worker switches to before its next utterance.
 	voice: Arc<Mutex<String>>,
+	running: Arc<AtomicBool>,
+}
+
+impl Drop for Playback {
+	fn drop(&mut self) {
+		self.running.store(false, Ordering::Relaxed);
+		// Wake an idle worker even when Speaker clones still hold the sender.
+		let _ = self.tx.send(Utterance::new(""));
+	}
 }
 
 struct Utterance {
@@ -95,7 +104,12 @@ impl Playback {
 		on_stage(Some("Loading speech synthesis model"));
 		let preset = voice_preset(voice_code)
 			.with_context(|| format!("Unknown Kokoro voice {voice_code:?}"))?;
-		let mut voice = Voice::load(model_dir, espeak_dir, provider, preset)?;
+		espeak::check(espeak_dir)?;
+		static MODEL: poibox_setup::ModelCache<Voice> = poibox_setup::ModelCache::new();
+		let mut voice = MODEL.get(model_dir, provider, || {
+			Voice::load(model_dir, espeak_dir, provider, preset)
+		})?;
+		voice.set_preset(preset)?;
 		let requested = Arc::new(Mutex::new(voice_code.to_owned()));
 		let wanted = requested.clone();
 		on_stage(Some("Initializing playback devices"));
@@ -134,12 +148,17 @@ impl Playback {
 		}
 
 		let (tx, rx) = mpsc::channel::<Utterance>();
+		let running = Arc::new(AtomicBool::new(true));
+		let active = running.clone();
 		on_stage(None);
-		// Ends once the Playback is dropped and the channel closes.
+		// Drop cancels queued work and wakes this thread, including with live Speaker clones.
 		std::thread::spawn(move || {
 			// The Kokoro callback must be 'static; it runs on this thread during generation.
 			let outputs = std::rc::Rc::new(outputs);
 			for utterance in rx {
+				if !active.load(Ordering::Relaxed) {
+					break;
+				}
 				let Utterance {
 					id,
 					text,
@@ -161,6 +180,9 @@ impl Playback {
 				if let Some(path) = sound {
 					match decode(&path) {
 						Ok((samples, rate)) => {
+							if !active.load(Ordering::Relaxed) {
+								break;
+							}
 							let delay = buffered(&outputs);
 							for (_, queue, output_rate) in outputs.iter() {
 								let Some(resampler) =
@@ -205,19 +227,22 @@ impl Playback {
 				let (sentence_notify, sentence_spoke) = (notify.clone(), spoke.clone());
 				// Each sentence plays as soon as it is generated, while later ones are synthesized.
 				let kokoro_rate = voice.tts.sample_rate() as f64;
+				let generating = active.clone();
 				voice.generate(&text, move |chunk, sentence| {
 					// Generation runs ahead of playback; keep at most MAX_AHEAD queued while
 					// the streams (the queue's other owners) are alive.
 					while buffered(&outputs) > MAX_AHEAD
+						&& generating.load(Ordering::Relaxed)
 						&& outputs
 							.first()
 							.is_some_and(|(_, queue, _)| Arc::strong_count(queue) > 1)
 					{
 						std::thread::sleep(std::time::Duration::from_millis(50));
 					}
-					if outputs
-						.first()
-						.is_none_or(|(_, queue, _)| Arc::strong_count(queue) <= 1)
+					if !generating.load(Ordering::Relaxed)
+						|| outputs
+							.first()
+							.is_none_or(|(_, queue, _)| Arc::strong_count(queue) <= 1)
 					{
 						return false;
 					}
@@ -252,6 +277,7 @@ impl Playback {
 					true
 				});
 				if !spoke.get()
+					&& active.load(Ordering::Relaxed)
 					&& let Some(notify) = notify.borrow_mut().as_mut()
 				{
 					notify(&text, std::time::Duration::ZERO, std::time::Duration::ZERO);
@@ -263,6 +289,7 @@ impl Playback {
 			_streams: streams,
 			tx,
 			voice: requested,
+			running,
 		})
 	}
 
@@ -435,6 +462,26 @@ impl Speaker {
 			code.clone_into(&mut voice);
 		}
 	}
+}
+
+#[test]
+fn dropping_playback_cancels_and_wakes_with_surviving_speakers() {
+	let (tx, rx) = mpsc::channel();
+	let running = Arc::new(AtomicBool::new(true));
+	let playback = Playback {
+		_streams: Vec::new(),
+		tx,
+		voice: Arc::new(Mutex::new(DEFAULT_VOICE.to_owned())),
+		running: running.clone(),
+	};
+	let speaker = playback.speaker();
+	drop(playback);
+	assert!(!running.load(Ordering::Relaxed));
+	assert!(rx.try_recv().unwrap().text.is_empty());
+	// Speaker clones cannot keep an idle synthesis worker asleep while holding its model.
+	assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+	drop(rx);
+	speaker.say("No playback remains.");
 }
 
 #[test]

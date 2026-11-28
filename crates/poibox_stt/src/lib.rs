@@ -188,7 +188,8 @@ pub fn start(
 	on_activity: impl Fn(Activity) + Send + 'static,
 ) -> anyhow::Result<Listener> {
 	on_activity(Activity::Processing("Loading speech recognition model"));
-	let recognizer = recognizer(model_dir, provider)?;
+	static MODEL: poibox_setup::ModelCache<OfflineRecognizer> = poibox_setup::ModelCache::new();
+	let recognizer = MODEL.get(model_dir, provider, || recognizer(model_dir, provider))?;
 	on_activity(Activity::Processing(
 		"Loading voice activity detection model",
 	));

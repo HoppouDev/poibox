@@ -105,6 +105,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   rather than punctuation.
   After 15 s VAD prefers a quicker endpoint; this is not a hard segment cap.
   TTS always receives only finals.
+- STT and TTS each retain one loaded model while stopped for quick restarts.
+  Model files and provider contents invalidate reuse; device and voice changes
+  recreate streams/reapply presets. Rapid starts wait off the UI thread for
+  old inference to finish rather than allocating duplicate models. Stopped
+  sessions release audio queues/callbacks but keep model RAM/VRAM until replaced
+  or the process exits.
 - The chatbox font is saved as `Config::font` and mirrored into a mutex by
   `sync()` so it can change while listening. The transcript uses the same
   `Font::apply` conversion; TTS continues to receive the original text.

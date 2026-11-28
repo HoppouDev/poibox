@@ -35,6 +35,11 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   and opens the output streams;
   `say()` queues text for a worker thread.
   Dropping the `Playback` ends both.
+- One cached Kokoro model survives Start/Stop; streams, resamplers, callbacks
+  and audio queues are recreated. Changed model files/provider settings evict
+  the old model before loading another; the selected preset is reapplied on
+  reuse. Playback drop cancels synthesis/queued work and wakes the worker even
+  if Speaker clones survive, returning the exclusive model lease for restart.
 - `monitor` optionally opens a second output. One model generates each sentence
   once; independent resamplers and queues feed both devices at their own rates.
 - Kokoro runs one sentence per batch. `Voice::generate`'s callback resamples

@@ -21,6 +21,12 @@ Downloads what poibox needs into the data folder
   the pinned release archive; GPU uses the revision/hash-pinned FP32 files
   in `ultra.rs` and converts encoder/decoder/joiner to embedded Q8 models.
   Switching preserves both downloads and shared VAD/voice components.
+- `ModelCache` leases one warm model to an engine worker at a time. Start waits
+  off the UI thread for the previous worker; a different model/profile drops
+  the old allocation before loading. Keys include canonical model paths, file
+  lengths/modified times and provider file contents, so new temporary profile
+  filenames reuse a model but changed weights/settings reload it. Failed loads
+  release waiters. Streams and session callbacks never live in this cache.
 - GPU installation writes `*.q8.onnx` variants using `quantize.rs`:
   Fourier dynamic INT8 MatMul chains are replaced with weight-only INT8, removing
   activation quantization and repacking dequantized constant weights. Its GPU
