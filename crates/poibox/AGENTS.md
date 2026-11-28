@@ -51,6 +51,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   or installing. `sync()` updates `Paths::speech_model` and recreates the
   Installer immediately, so readiness, sizes and downloads follow the selection.
   Startup passes the selected model directory to STT; both support CPU/GPU.
+  GPU Fourier startup prepares a versioned full-cache decoder locally. It shares
+  existing weights and keeps decoder state on GPU. Preparation failures retain
+  the original GPU decoder, including with read-only model folders.
 - Recording's manual `input_gain_db` slider defaults to 0 dB and is saved.
   It remains adjustable while running; `sync()` calls the listener's atomic
   setter, and startup receives the saved value. Automatic gain is not restored.

@@ -4792,6 +4792,7 @@ dependencies = [
  "serde",
  "sha2",
  "tar",
+ "tempfile",
  "tracing",
  "ureq",
 ]
@@ -4803,6 +4804,7 @@ dependencies = [
  "anyhow",
  "cpal",
  "poibox_setup",
+ "serde_json",
  "sherpa-onnx",
  "tracing",
 ]

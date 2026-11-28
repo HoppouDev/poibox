@@ -1,8 +1,11 @@
 //! Downloads the models and eSpeak NG that poibox needs into its data directory.
 
 mod fourier;
+mod gpu_cache;
 mod quantize;
 mod ultra;
+
+pub use gpu_cache::prepare as prepare_fourier_gpu_cache;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -326,6 +329,9 @@ impl Part {
 			if !output.is_file() || (external && !output.with_added_extension("data").is_file()) {
 				quantize::write(&source, &output, external)?;
 			}
+		}
+		if external {
+			prepare_fourier_gpu_cache(&paths.speech())?;
 		}
 		Ok(())
 	}

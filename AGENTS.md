@@ -95,6 +95,11 @@ the system git and its keys. After pushing Jarvis, run
   spinning. The native shim exports adapter count; the plugin profile controls
   `adapterIndex`, context ID and submission batch size. Rebuild native libraries
   after changing its exports before compiling/testing the GPU app.
+- Fourier's decoder keeps `/Cast_2` on CPU beside its CPU Equal/CumSum consumers,
+  eliminating a GPU upload/readback in the token-index path. This policy is
+  scoped to Qwen3-ASR decoder sessions; Kokoro and other models are unaffected.
+  A versioned full-cache graph shares Q8 weights and uses GPU output bindings
+  to retain KV tensors between tokens. Original CPU and Q8 graphs are preserved.
 - WebGPU forces Kokoro's `/decoder/generator/ups.1/ConvTranspose` onto CPU;
   its stride-6 GPU kernel produces severely clipped audio on AMD. Other
   operations remain eligible for GPU. The ignored TTS comparison test checks
@@ -111,6 +116,13 @@ the system git and its keys. After pushing Jarvis, run
   and artifacts stay in gitignored `target/gpu-native`. For later GPU Cargo
   builds/tests, set `SHERPA_ONNX_LIB_DIR` to the absolute path of
   `target/gpu-native/webgpu-install/lib` and enable `poibox/gpu`.
+- Cargo prepends its profile directories to `LD_LIBRARY_PATH` when running tests;
+  stale sherpa/ORT copies there can mask rebuilt libraries. The GPU helper
+  refreshes both Cargo profiles before building, replacing files without
+  truncating existing process mappings. After manual native changes,
+  compile GPU tests with `--no-run --message-format=json`, then execute the test
+  artifacts directly with `LD_LIBRARY_PATH` set to the rebuilt native directory.
+  Confirm loaded sherpa/ORT paths with `ldd` before attributing GPU results.
 - The app's Linux GPU build adds `$ORIGIN` to its runtime search path. The
   helper packages rebuilt native libraries beside the shipping executable even
   when Cargo considers the dependency up to date. Keep licenses together too.

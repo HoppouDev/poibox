@@ -604,6 +604,9 @@ fn recognizer_config(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecogn
 	model.qwen3_asr.conv_frontend = Some(model_file(dir, "conv_frontend.onnx")?);
 	model.qwen3_asr.encoder = Some(model_file(dir, &format!("encoder.{variant}.onnx"))?);
 	model.qwen3_asr.decoder = Some(model_file(dir, &format!("decoder.{variant}.onnx"))?);
+	if gpu && dir.join("decoder.q8-cache-v1.onnx").is_file() {
+		model.qwen3_asr.decoder = Some(model_file(dir, "decoder.q8-cache-v1.onnx")?);
+	}
 	for name in ["encoder", "decoder"] {
 		model_file(dir, &format!("{name}.{variant}.onnx.data"))?;
 	}
@@ -780,6 +783,94 @@ fn captures_from_pipewire_default() {
 		.min(1.0);
 	assert!((0.0..=1.0).contains(&level));
 	assert!(level >= expected);
+}
+
+#[test]
+#[ignore = "needs WebGPU, Fourier Q8 models and POIBOX_TEST_WAV; checks native decoder placement"]
+fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
+	let provider = std::env::var("POIBOX_TEST_PROVIDER").unwrap_or_else(|_| "webgpu".into());
+	assert_eq!(provider.split(':').next(), Some("webgpu"));
+	let dir = std::env::temp_dir().join(format!("poibox-fourier-placement-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).unwrap();
+	let mut config = provider
+		.split_once(':')
+		.map_or_else(String::new, |(_, file)| {
+			std::fs::read_to_string(file).unwrap()
+		});
+	config.push_str(&format!(
+		"\nProfilingFilePrefix={}\n",
+		dir.join("model").display()
+	));
+	let file = dir.join("provider.txt");
+	std::fs::write(&file, config).unwrap();
+	let mut paths = poibox_setup::Paths::new(poibox_setup::data_dir().unwrap());
+	paths.gpu = true;
+	poibox_setup::prepare_fourier_gpu_cache(&paths.speech()).unwrap();
+	let recognizer = recognizer(&paths.speech(), &format!("webgpu:{}", file.display())).unwrap();
+	let wave = sherpa_onnx::Wave::read(&std::env::var("POIBOX_TEST_WAV").unwrap()).unwrap();
+	let samples = if wave.sample_rate() == RATE {
+		wave.samples().to_vec()
+	} else {
+		LinearResampler::create(wave.sample_rate(), RATE)
+			.unwrap()
+			.resample(wave.samples(), true)
+	};
+	assert!(!decode(&recognizer, &samples).is_empty());
+	drop(recognizer);
+	let mut casts = 0;
+	let mut updates = 0;
+	let mut cache_uploads = 0;
+	for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+		if entry
+			.path()
+			.extension()
+			.is_none_or(|extension| extension != "json")
+		{
+			continue;
+		}
+		let events: Vec<serde_json::Value> =
+			serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+		if !events
+			.iter()
+			.any(|event| event["name"] == "/CumSum_kernel_time")
+		{
+			continue;
+		}
+		for event in events {
+			if event["name"] == "/Cast_2_kernel_time" {
+				assert_eq!(event["args"]["provider"], "CPUExecutionProvider");
+				casts += 1;
+			}
+			if event["args"]["op_name"] == "ScatterND"
+				&& event["name"]
+					.as_str()
+					.is_some_and(|name| name.starts_with("poibox_kv/cache_"))
+			{
+				assert_eq!(event["args"]["provider"], "WebGpuExecutionProvider");
+				updates += 1;
+			}
+			if event["args"]["op_name"] == "MemcpyFromHost"
+				&& event["args"]["input_type_shape"]
+					.as_array()
+					.is_some_and(|types| {
+						types
+							.iter()
+							.filter_map(serde_json::Value::as_object)
+							.flat_map(|shape| shape.values())
+							.filter_map(serde_json::Value::as_array)
+							.any(|shape| shape.len() == 4 && shape[1].as_i64() == Some(512))
+					}) {
+				cache_uploads += 1;
+			}
+		}
+	}
+	assert!(casts > 1, "multiple decoder iterations required");
+	assert!(updates > 0, "GPU cache updates absent from profile");
+	assert!(
+		cache_uploads <= updates / casts,
+		"cache uploaded on later tokens: {cache_uploads} uploads, {updates} updates, {casts} tokens"
+	);
+	std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// Needs models and POIBOX_TEST_WAV pointing to the public JFK "ask not" WAV;

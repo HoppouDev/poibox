@@ -23,6 +23,17 @@ Audio capture and speech recognition with sherpa-onnx.
   there is no fallback to CPU INT8. The stream language option forces English
   for Fourier to reduce silence hallucinations; Parakeet ignores that option.
   Fourier uses sherpa's 512-token context and 128-new-token defaults.
+- Fourier GPU startup prepares a versioned full-cache graph beside Q8 weights.
+  STT uses it when present; original Q8 models remain supported. Native metadata
+  selects fixed-cache updates and GPU I/O binding, retaining cache tensors on
+  the GPU between tokens. CPU models and Parakeet keep their existing layouts.
+- The native WebGPU patch keeps Fourier decoder `/Cast_2` (boolean token mask
+  to integer indices) on CPU between CPU Equal and CumSum, avoiding a synchronous
+  GPU readback per token. Other decoder operations retain their placement.
+  `fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu` verifies actual
+  placement, GPU cache updates and one-time cache uploads with an ORT profile
+  (ignored, needs Q8 models and
+  `POIBOX_TEST_WAV`). Rebuild native libraries after changing this policy.
 - The selected inference provider is passed to the recognizer. Silero VAD
   always uses one CPU thread: its tiny windows run faster without GPU dispatch.
   `POIBOX_TEST_PROVIDER` selects the provider for the ignored model test;

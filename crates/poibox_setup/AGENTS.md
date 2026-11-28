@@ -34,6 +34,13 @@ Downloads what poibox needs into the data folder
   Existing source downloads are converted without downloading again. Original
   files stay available as references; GPU installation requires all Q8 outputs.
   `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
+- `prepare_fourier_gpu_cache` derives `decoder.q8-cache-v1.onnx` from the Q8
+  decoder, sharing its existing weight sidecar. It adds fixed-size ScatterND
+  cache outputs and marks them with `poibox_full_kv_cache=1`; the original graph
+  stays available for older app versions. Files publish through an atomic temp
+  file. GPU installation and app startup prepare missing variants locally.
+  The native decoder binds these cache outputs to GPU memory and reuses them as
+  the next iteration's inputs, rather than copying the entire cache each token.
 - `Installer::install_parts` queues a selected subset with two workers; the
   compatibility `install_missing` entry point requests all parts. A shared
   queue bounds active installations to two, deduplicates selected parts and

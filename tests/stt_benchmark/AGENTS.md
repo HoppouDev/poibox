@@ -36,6 +36,9 @@ Wait for sentence setting; historical runs retain their original behavior.
 VAD and model selection use engine defaults;
 manual input gain is neutral (0 dB). Its cost is included in capture/downmix.
 The GUI and OSC path are excluded; chatbox truncation is not ASR accuracy.
+GPU Fourier startup prepares the full-cache decoder just like the app. Model
+hashes include shared external weights and the prepared graph; replay also
+records the prepared graph when present.
 
 Round trip starts on the first dataset frame's CPAL-predicted playback
 timestamp, including any silence in the original file. It ends when synthesized

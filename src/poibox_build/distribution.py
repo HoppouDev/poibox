@@ -5,6 +5,24 @@ import tempfile
 from pathlib import Path
 
 
+def copy_runtime(libraries: Path, destination: Path) -> None:
+    """Refresh shared libraries without truncating files mapped by running processes."""
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".poibox-runtime-", dir=destination
+    ) as temp:
+        staging = Path(temp)
+        for library in libraries.iterdir():
+            if library.is_file() and (
+                ".so" in library.name
+                or library.suffix == ".dll"
+                or library.name.startswith("WebGPU-")
+            ):
+                shutil.copy2(library, staging / library.name)
+        for library in staging.iterdir():
+            library.replace(destination / library.name)
+
+
 def package(
     root: Path, build: Path, platform: str, libraries: Path | None = None
 ) -> Path:
@@ -20,13 +38,7 @@ def package(
         if platform == "linux" and layer.is_file():
             shutil.copy2(layer, staging / layer.name)
         if libraries is not None:
-            for library in libraries.iterdir():
-                if library.is_file() and (
-                    ".so" in library.name
-                    or library.suffix == ".dll"
-                    or library.name.startswith("WebGPU-")
-                ):
-                    shutil.copy2(library, staging / library.name)
+            copy_runtime(libraries, staging)
         # Replace only after copying succeeds; CPU builds must clear old GPU files.
         if output.exists():
             shutil.rmtree(output)

@@ -209,6 +209,13 @@ fn main() -> anyhow::Result<()> {
 		None,
 	)?;
 	stream.play()?;
+	#[cfg(not(feature = "old"))]
+	if job.provider.starts_with("webgpu")
+		&& !job.speech.join("tokens.txt").is_file()
+		&& let Err(error) = poibox_setup::prepare_fourier_gpu_cache(&job.speech)
+	{
+		eprintln!("GPU cache preparation unavailable; using original decoder: {error:#}");
+	}
 	bench_metrics::reset();
 	#[cfg(feature = "old")]
 	let voice = poibox_tts::Speaker::start(&job.voice, &job.espeak, &output.playback)?;

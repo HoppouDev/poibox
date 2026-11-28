@@ -122,6 +122,11 @@ def run(
         Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
         / "poibox/models"
     )
+    model_hashes = {
+        str(p.relative_to(models)): sha256(p)
+        for p in models.rglob("*")
+        if p.is_file() and p.suffix in (".onnx", ".data", ".txt", ".bin")
+    }
     metadata: dict[str, object] = {
         "old_revision": OLD,
         "dependency_policy": "Historical engine source with current locked dependency versions (sherpa-onnx 2.0.1 and CPAL 0.18.2 match the historical versions).",
@@ -149,11 +154,7 @@ def run(
         "priority": "current CPU nice=0 GPU Normal batch=16; historical unchanged",
         "inherited_niceness": os.getpriority(os.PRIO_PROCESS, 0),
         "scope": "Actual historical/current CPAL STT and TTS source; always-open hand gate, synthesis enabled; no GUI/OSC",
-        "models": {
-            str(p.relative_to(models)): sha256(p)
-            for p in models.rglob("*")
-            if p.is_file() and p.suffix in (".onnx", ".txt", ".bin")
-        },
+        "models": model_hashes,
     }
     (output / "manifest.json").write_text(json.dumps(clips, indent=2) + "\n")
     (output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
@@ -229,6 +230,10 @@ def run(
                             child.kill()
                             child.wait()
                     cleanup(child.pid)
+        cached = models / speech_directory(gpu=True) / "decoder.q8-cache-v1.onnx"
+        if cached.is_file():
+            model_hashes[str(cached.relative_to(models))] = sha256(cached)
+            (output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         logger.info("Completed {}; report {}", name, report(output, clips))
 
 

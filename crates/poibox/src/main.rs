@@ -426,6 +426,14 @@ impl App {
 				};
 				*activity.lock().unwrap() = Activity::Waiting;
 				tracing::info!(provider, "loading models");
+				if compute_device.is_gpu()
+					&& !model_dir.join("tokens.txt").is_file()
+					&& let Err(error) = poibox_setup::prepare_fourier_gpu_cache(&model_dir)
+				{
+					tracing::warn!(
+						"GPU cache preparation unavailable; using original decoder: {error:#}"
+					);
+				}
 				let voice_ctx = ctx.clone();
 				let playback = speak
 					.then(|| {

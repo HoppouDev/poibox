@@ -103,6 +103,9 @@ def model_files(model: Path, gpu: bool) -> list[Path]:
             for suffix in ("", ".data")
         ]
         files += sorted((model / "tokenizer").glob("*"))
+        cached = model / "decoder.q8-cache-v1.onnx"
+        if gpu and cached.is_file():
+            files.append(cached)
     return files
 
 

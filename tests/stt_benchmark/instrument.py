@@ -257,7 +257,7 @@ def generate(old: bool, destination: Path | None = None) -> Path:
         '[package]\nname = "bench_metrics"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nserde.workspace = true\nserde_json.workspace = true\n'
     )
     (destination / "driver/Cargo.toml").write_text(
-        '[package]\nname = "stt_benchmark"\nversion = "0.1.0"\nedition = "2024"\n[features]\ngpu = ["sherpa-onnx/shared"]\nold = []\n[dependencies]\nanyhow.workspace = true\ncpal.workspace = true\nsherpa-onnx.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nlibc.workspace = true\nbench_metrics = {path = "../metrics"}\npoibox_stt = {path = "../stt"}\npoibox_tts = {path = "../tts"}\n'.replace(
+        '[package]\nname = "stt_benchmark"\nversion = "0.1.0"\nedition = "2024"\n[features]\ngpu = ["sherpa-onnx/shared"]\nold = []\n[dependencies]\nanyhow.workspace = true\ncpal.workspace = true\nsherpa-onnx.workspace = true\nserde.workspace = true\nserde_json.workspace = true\nlibc.workspace = true\npoibox_setup.workspace = true\nbench_metrics = {path = "../metrics"}\npoibox_stt = {path = "../stt"}\npoibox_tts = {path = "../tts"}\n'.replace(
             "poibox_stt = {path",
             f'poibox_stt = {{package = "benchmark_{variant}_stt", path',
         ).replace(

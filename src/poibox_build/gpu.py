@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from loguru import logger
 
 from .common import download, lower_priority, root
-from .distribution import package
+from .distribution import copy_runtime, package
 from .windows_cross import configure_windows
 
 
@@ -163,6 +163,13 @@ def build(jobs: int = 2, target: str | None = None) -> None:
             )
     env["SHERPA_ONNX_LIB_DIR"] = str(lib)
     env["CARGO_BUILD_JOBS"] = str(jobs)
+    target_dir = Path(env.get("CARGO_TARGET_DIR", root / "target"))
+    if not target_dir.is_absolute():
+        target_dir = root / target_dir
+    profiles = target_dir / target if target is not None else target_dir
+    # Cargo's loader paths otherwise prefer stale copies from a cached sys build.
+    for profile in ("debug", "release"):
+        copy_runtime(lib, profiles / profile)
     subprocess.run(
         [
             "cargo",
@@ -181,9 +188,6 @@ def build(jobs: int = 2, target: str | None = None) -> None:
         env=env,
         check=True,
     )
-    target_dir = Path(env.get("CARGO_TARGET_DIR", root / "target"))
-    if not target_dir.is_absolute():
-        target_dir = root / target_dir
     cargo_output = (
         target_dir / target / "release"
         if target is not None
