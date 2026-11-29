@@ -36,11 +36,15 @@ impl VrchatOutput {
 				let _ = pactl(&["unload-module", &id]);
 			}
 		}
-		if !pactl(&["list", "short", "sources"])?
-			.lines()
-			.any(|line| line.split('\t').nth(1) == Some(SOURCE))
+		// Each node separately: reloading a surviving sink would duplicate it.
+		for (args, (kind, name)) in MODULES
+			.into_iter()
+			.zip([("sinks", SINK), ("sources", SOURCE)])
 		{
-			for args in MODULES {
+			if !pactl(&["list", "short", kind])?
+				.lines()
+				.any(|line| line.split('\t').nth(1) == Some(name))
+			{
 				pactl(&[&["load-module"], args].concat())?;
 			}
 		}
@@ -105,6 +109,8 @@ impl VrchatOutput {
 	}
 }
 
+#[cfg(target_os = "linux")]
+const SINK: &str = "poibox_vrchat";
 #[cfg(target_os = "linux")]
 const SOURCE: &str = "poibox_vrchat_mic";
 #[cfg(target_os = "linux")]
@@ -389,4 +395,12 @@ fn monitors_voice_while_sending_to_vrchat() {
 		std::thread::sleep(std::time::Duration::from_millis(10));
 	}
 	drop((playback, captures));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn checked_node_names_match_the_loaded_modules() {
+	assert!(MODULES[0].contains(&format!("sink_name={SINK}").as_str()));
+	assert!(MODULES[1].contains(&format!("source_name={SOURCE}").as_str()));
+	assert!(MODULES[1].contains(&format!("master={SINK}.monitor").as_str()));
 }
