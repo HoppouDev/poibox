@@ -11,14 +11,22 @@
 +++ b/sherpa-onnx/csrc/session.cc
 @@ -17,0 +18 @@
 +#include "sherpa-onnx/csrc/poibox-webgpu.h"
-@@ -308,0 +310,10 @@
+@@ -308,0 +310,18 @@
 +    case Provider::kWebGPU: {
 +      auto& gpu = GetWebGpuContext();
 +      Ort::KeyValuePairs options;
 +      options.Add("powerPreference", "high-performance");
 +      // Kokoro's stride-6 vocoder ConvTranspose corrupts audio on AMD WebGPU.
 +      options.Add("forceCpuNodeNames",
-+                  "/decoder/generator/ups.1/ConvTranspose");
++                  "/decoder/generator/ups.1/ConvTranspose\n"
++                  "poibox_noise/template_0\n"
++                  "poibox_noise/template_1\n"
++                  "poibox_noise/template_2\n"
++                  "poibox_noise/template_3\n"
++                  "poibox_noise/template_4\n"
++                  "poibox_noise/template_5\n"
++                  "poibox_noise/template_6\n"
++                  "poibox_noise/template_7");
 +      sess_opts.AppendExecutionProvider_V2(gpu.env, {gpu.devices.front()}, options);
 +      break;
 +    }

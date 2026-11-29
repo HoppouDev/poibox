@@ -67,6 +67,10 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   It also saves `poibox-{cpu,gpu}-speech.wav` in the temp directory for review.
   The patched C API catches synthesis exceptions and
   returns failure rather than unwinding into Rust and aborting the process.
+- GPU voice loading uses the versioned noise graph prepared by setup. CPU
+  templates built from shape dimensions replace full activation downloads
+  before RandomNormalLike;
+  random distribution attributes and the ConvTranspose CPU workaround stay intact.
 - `voices.rs` lists 28 English presets with the upstream Kokoro v1.0 IDs.
   `DEFAULT_VOICE` is `af_bella` (2). `Playback::start` resolves the saved code
   and checks it against the loaded model's voice count before opening audio.

@@ -2,11 +2,13 @@
 
 mod fourier;
 mod gpu_cache;
+mod gpu_noise;
 mod model_cache;
 mod quantize;
 mod ultra;
 
 pub use gpu_cache::prepare as prepare_fourier_gpu_cache;
+pub use gpu_noise::prepare as prepare_kokoro_gpu_noise;
 pub use model_cache::{CachedModel, ModelCache};
 
 use std::collections::VecDeque;
@@ -334,6 +336,9 @@ impl Part {
 		}
 		if external {
 			prepare_fourier_gpu_cache(&paths.speech())?;
+		}
+		if self == Part::Voice && paths.gpu {
+			prepare_kokoro_gpu_noise(&paths.voice())?;
 		}
 		Ok(())
 	}

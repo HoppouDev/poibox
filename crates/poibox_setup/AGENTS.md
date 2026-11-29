@@ -47,6 +47,12 @@ Downloads what poibox needs into the data folder
   file. GPU installation and app startup prepare missing variants locally.
   The native decoder binds these cache outputs to GPU memory and reuses them as
   the next iteration's inputs, rather than copying the entire cache each token.
+- `prepare_kokoro_gpu_noise` derives `model.q8-noise-v1.onnx`, keeping original
+  weights and random-node attributes. Each CPU RandomNormalLike receives a CPU
+  zero template from activation shape metadata; activation values never need
+  downloading just to create noise. The native patch pins templates to CPU;
+  only shape dimensions cross from GPU.
+  Installation and voice startup prepare the versioned graph atomically.
 - `Installer::install_parts` queues a selected subset with two workers; the
   compatibility `install_missing` entry point requests all parts. A shared
   queue bounds active installations to two, deduplicates selected parts and

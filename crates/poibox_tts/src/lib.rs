@@ -105,6 +105,9 @@ impl Playback {
 		let preset = voice_preset(voice_code)
 			.with_context(|| format!("Unknown Kokoro voice {voice_code:?}"))?;
 		espeak::check(espeak_dir)?;
+		if !provider.starts_with("cpu") {
+			poibox_setup::prepare_kokoro_gpu_noise(model_dir)?;
+		}
 		static MODEL: poibox_setup::ModelCache<Voice> = poibox_setup::ModelCache::new();
 		let mut voice = MODEL.get(model_dir, provider, || {
 			Voice::load(model_dir, espeak_dir, provider, preset)
@@ -582,7 +585,8 @@ impl Voice {
 		let model = if provider.starts_with("cpu") {
 			file("model.int8.onnx").or_else(|_| file("model.onnx"))?
 		} else {
-			file("model.q8.onnx")?
+			poibox_setup::prepare_kokoro_gpu_noise(model_dir)?;
+			file("model.q8-noise-v1.onnx")?
 		};
 		tracing::info!(
 			provider = provider.split(':').next().unwrap_or(provider),
