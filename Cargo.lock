@@ -3132,7 +3132,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jarvis"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#50a0e77adc4b54e663505739fe7232ea72e45fd3"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3159,7 +3159,7 @@ dependencies = [
 [[package]]
 name = "jarvis_panel"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#50a0e77adc4b54e663505739fe7232ea72e45fd3"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
 dependencies = [
  "anyhow",
  "egui",
@@ -3170,7 +3170,7 @@ dependencies = [
 [[package]]
 name = "jarvis_vr_capture"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#50a0e77adc4b54e663505739fe7232ea72e45fd3"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
 dependencies = [
  "ash",
  "openxr-sys",

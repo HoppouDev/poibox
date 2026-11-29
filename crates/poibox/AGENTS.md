@@ -183,11 +183,15 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   Known size-command mishearings are corrected in the final text before it
   reaches preview, chatbox or speech output; partials and ordinary text stay intact.
   Answers go to the session's `Speaker` (`say_as` with `jarvis_voice`, empty
-  for the speech voice). With sentence sync and voice output, the whole reply's
-  chatbox update is queued from its first sentence's playback callback, after
-  earlier speech updates, so they cannot overwrite it. The joined speech text
-  resets at that boundary. Without sentence sync or voice output it is sent
-  immediately. With chatbox output on, answers go to the
+  for the speech voice). `Asker::ask_with_speech` queues committed final-answer
+  sentences as they stream; ordinary tool prefaces stay silent. The final
+  callback speaks a complete reply only when no sentence was queued, preserving
+  plain-text provider compatibility. Speakers are captured per question, so
+  stopped playback cannot feed a later session. With sentence sync and voice
+  output, cumulative reply captions are queued from each sentence's first
+  playback callback after earlier speech updates. Joined speech text resets at
+  those boundaries. Without sentence sync or voice output, the complete reply
+  is sent immediately on completion. With chatbox output on, answers go to the
   chatbox as "Jarvis: …" (also shown in the preview, as are errors, which the
   panel's chat shows too). Six tabs are why `WINDOW_SIZE` is 1080 px wide:
   narrower drops the tab icons.
