@@ -71,7 +71,8 @@ Downloads what poibox needs into the data folder
   isolation and retry without network downloads.
 - Every download is checked against a pinned SHA-256 (`Part::sha256`) before
   it is used; the archive is unpacked to a `.partial` folder first and only
-  renamed once the hash matches. Updating a URL means updating its hash.
+  renamed once the hash matches; a failed unpack or hash removes it. Updating
+  a URL means updating its hash.
 - `ureq` has 15 s connect and 30 s read timeouts, so a stalled download fails
   instead of hanging.
 - Archives (`.tar.bz2`) are streamed from `ureq` through `bzip2` into `tar`,

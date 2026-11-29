@@ -586,8 +586,15 @@ fn unpack(body: Counted, dir: &Path, name: &str) -> anyhow::Result<()> {
 	let _ = fs::remove_dir_all(&tmp);
 	fs::create_dir_all(&tmp)?;
 	let mut archive = tar::Archive::new(bzip2::read::BzDecoder::new(body));
-	archive.unpack(&tmp).context("unpacking")?;
-	archive.into_inner().into_inner().verify()?;
+	let unpacked = archive
+		.unpack(&tmp)
+		.context("unpacking")
+		.and_then(|()| archive.into_inner().into_inner().verify());
+	if let Err(error) = unpacked {
+		// Unverified files must not linger in the data folder.
+		let _ = fs::remove_dir_all(&tmp);
+		return Err(error);
+	}
 	let target = dir.join(name);
 	let _ = fs::remove_dir_all(&target);
 	fs::rename(tmp.join(name), &target)?;
