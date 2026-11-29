@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import cast
 
 from .dataset import Clip
-from .replay import Row, model_files, prepare_gpu_graphs, score
+from .replay import Row, model_files, prepare_gpu_graphs, provider_profile, score
 
 
 def test_replay_scores_missed_speech_and_noise_separately() -> None:
@@ -67,3 +67,9 @@ def test_only_gpu_fourier_replays_prepare_graphs_like_the_app(tmp_path: Path) ->
     (model / "tokens.txt").touch()
     prepare_gpu_graphs(binary, model, True, log, {})
     assert calls.read_text().count("--prepare") == 1
+
+
+def test_gpu_profile_selects_the_requested_adapter_and_cpu_ignores_it() -> None:
+    assert "webgpuexecutionprovider.adapterIndex=1\n" in provider_profile(True, 1)
+    assert "webgpu" not in provider_profile(False, 1)
+    assert "allow_spinning=0" in provider_profile(False, 0)

@@ -68,6 +68,8 @@ without audio devices or synthesis. `--gpu` selects Q8 recognition; VAD always
 runs on CPU. GPU Fourier replays first run the binary's `--prepare DIR` mode
 to derive the cache/feature graphs like the app, then hash the model files;
 without them decoding falls back to plain Q8 and runs about 2.8× slower.
+`--adapter N` picks the WebGPU adapter (default 0, the same index as Compute's
+selection); it is saved in `provider.txt`.
 Replay keeps partial decoding enabled to exercise that path;
 `--model PATH` selects a reference model, and `--manifest PATH` selects a saved
 subset. `--repeats N` defaults to two. One second of pre-roll and three seconds

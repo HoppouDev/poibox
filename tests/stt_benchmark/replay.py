@@ -173,6 +173,13 @@ def prepare_gpu_graphs(
         )
 
 
+def provider_profile(gpu: bool, adapter: int) -> str:
+    profile = "SessionConfig.session.intra_op.allow_spinning=0\nSessionConfig.session.inter_op.allow_spinning=0\n"
+    if gpu:
+        profile += f"SessionConfig.ep.webgpuexecutionprovider.dawnBackendType=Vulkan\nSessionConfig.ep.webgpuexecutionprovider.adapterIndex={adapter}\nSessionConfig.ep.webgpuexecutionprovider.maxNumPendingDispatches=16\n"
+    return profile
+
+
 @app.command()
 def run(
     output: Path,
@@ -180,6 +187,9 @@ def run(
     model: Path | None = None,
     manifest: Path = DATA / "manifest.json",
     repeats: Annotated[int, typer.Option(min=1)] = 2,
+    adapter: Annotated[
+        int, typer.Option(min=0, help="WebGPU adapter index, as in Compute")
+    ] = 0,
 ) -> None:
     if os.getpriority(os.PRIO_PROCESS, 0) != 0:
         raise ValueError(
@@ -212,14 +222,7 @@ def run(
     hashes = {str(path): sha256(path) for path in model_files(model, gpu)}
     (output / "model-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
     profile = output / "provider.txt"
-    profile.write_text(
-        "SessionConfig.session.intra_op.allow_spinning=0\nSessionConfig.session.inter_op.allow_spinning=0\n"
-        + (
-            "SessionConfig.ep.webgpuexecutionprovider.dawnBackendType=Vulkan\nSessionConfig.ep.webgpuexecutionprovider.adapterIndex=0\nSessionConfig.ep.webgpuexecutionprovider.maxNumPendingDispatches=16\n"
-            if gpu
-            else ""
-        )
-    )
+    profile.write_text(provider_profile(gpu, adapter))
     job = {
         "clips": clips,
         "repeats": repeats,
