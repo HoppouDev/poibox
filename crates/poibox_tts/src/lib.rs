@@ -199,7 +199,11 @@ impl Playback {
 							}
 						}
 						Err(error) => {
-							tracing::warn!(path = %path.display(), "could not play sound: {error:#}")
+							tracing::warn!(path = %path.display(), "could not play sound: {error:#}");
+							// No audio comes: report the whole text, as for speech, so captions follow.
+							if let Some(notify) = on_sentence.as_mut() {
+								notify(&text, std::time::Duration::ZERO, std::time::Duration::ZERO);
+							}
 						}
 					}
 					continue;

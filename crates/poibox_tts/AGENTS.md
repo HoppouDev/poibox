@@ -31,7 +31,8 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   (WAV/PCM, MP3, Ogg Vorbis, FLAC only), mixes to mono and resamples per output.
   Sounds use the same cancellable backlog wait as synthesis before enqueueing;
   the backlog can exceed `MAX_AHEAD` by at most one bounded file.
-  A failed file is logged and skipped.
+  A failed file is logged and skipped; its text is still reported with no
+  delay, so caption and typing state follow as with silent speech.
 - `Playback::start(model_dir, espeak_dir, device, monitor, provider, voice, on_stage)`
   loads Kokoro (dynamic INT8 on CPU, weight-only INT8 `model.q8.onnx` on GPU)
   and opens the output streams;
