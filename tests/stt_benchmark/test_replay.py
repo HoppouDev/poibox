@@ -46,3 +46,7 @@ def test_model_hash_inputs_cover_both_recognizers_and_weight_sidecars(
     cached.touch()
     assert cached in model_files(model, True)
     assert cached not in model_files(model, False)
+    features = model / "encoder.q8-features-v1.onnx"
+    features.touch()
+    assert features in model_files(model, True)
+    assert features not in model_files(model, False)

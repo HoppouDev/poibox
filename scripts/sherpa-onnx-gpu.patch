@@ -191,9 +191,11 @@
 +set(onnxruntime_URL  "https://github.com/csukuangfj/onnxruntime-libs/releases/download/v1.31.0/${onnxruntime_filename}")
 --- a/sherpa-onnx/csrc/offline-qwen3-asr-model.cc
 +++ b/sherpa-onnx/csrc/offline-qwen3-asr-model.cc
-@@ -31,0 +32 @@
+@@ -12,0 +13 @@
++#include <cmath>
+@@ -31,0 +33 @@
 +#include "sherpa-onnx/csrc/poibox-webgpu.h"
-@@ -110,0 +112,9 @@
+@@ -110,0 +113,9 @@
 +// Keep token-index conversion beside CPU Equal/CumSum, avoiding a GPU readback per token.
 +Ort::SessionOptions DecoderSessionOptions(const OfflineModelConfig &config) {
 +  auto options = GetSessionOptions(config);
@@ -203,17 +205,73 @@
 +  return options;
 +}
 +
-@@ -128 +138 @@
+@@ -128 +139 @@
 -        sess_opts_decoder_(GetSessionOptions(config)),
 +        sess_opts_decoder_(DecoderSessionOptions(config)),
-@@ -159 +169 @@
+@@ -159 +170 @@
 -        sess_opts_decoder_(GetSessionOptions(config)),
 +        sess_opts_decoder_(DecoderSessionOptions(config)),
-@@ -288,0 +299,3 @@
+@@ -267 +278,4 @@
+-    if (encoder_output_names_.size() != 1) {
++    auto format = encoder_sess_->GetModelMetadata().LookupCustomMetadataMapAllocated(
++        "poibox_gpu_features", allocator_);
++    gpu_features_ = format && std::strcmp(format.get(), "1") == 0;
++    if (encoder_output_names_.size() != (gpu_features_ ? 2 : 1)) {
+@@ -288,0 +303,3 @@
 +    auto format = decoder_sess_->GetModelMetadata().LookupCustomMetadataMapAllocated(
 +        "poibox_full_kv_cache", allocator_);
 +    full_kv_cache_ = format && std::strcmp(format.get(), "1") == 0;
-@@ -445,3 +458,5 @@
+@@ -348 +365,2 @@
+-    if (use_cuda_iobinding_) {
++    const bool webgpu = config_.provider.find("webgpu") == 0;
++    if (use_cuda_iobinding_ || webgpu) {
+@@ -351 +369,7 @@
+-      binding.BindOutput(conv_output_names_ptr_[0], *cuda_mem_info_);
++      if (webgpu) {
++        auto memory = GetWebGpuContext().devices.front().GetMemoryInfo(OrtDeviceMemoryType_DEFAULT);
++        if (!memory) throw std::runtime_error("WebGPU device memory unavailable");
++        binding.BindOutput(conv_output_names_ptr_[0], memory);
++      } else {
++        binding.BindOutput(conv_output_names_ptr_[0], *cuda_mem_info_);
++      }
+@@ -375 +399 @@
+-                            Ort::Value feature_attention_mask) {
++                            Ort::Value feature_attention_mask, int32_t *valid_frames) {
+@@ -387 +411,2 @@
+-    if (use_cuda_iobinding_) {
++    const bool webgpu = config_.provider.find("webgpu") == 0;
++    if (use_cuda_iobinding_ || webgpu) {
+@@ -391 +416,8 @@
+-      binding.BindOutput(encoder_output_names_ptr_[0], cpu_mem_info_);
++      if (webgpu && gpu_features_) {
++        auto memory = GetWebGpuContext().devices.front().GetMemoryInfo(OrtDeviceMemoryType_DEFAULT);
++        if (!memory) throw std::runtime_error("WebGPU device memory unavailable");
++        binding.BindOutput(encoder_output_names_ptr_[0], memory);
++        binding.BindOutput(encoder_output_names_ptr_[1], cpu_mem_info_);
++      } else {
++        binding.BindOutput(encoder_output_names_ptr_[0], cpu_mem_info_);
++      }
+@@ -398,0 +431,12 @@
++      }
++      if (webgpu && gpu_features_) {
++        if (outs.size() != 2 || !valid_frames ||
++            outs[0].GetTensorMemoryInfo().GetDeviceType() != OrtMemoryInfoDeviceType_GPU) {
++          throw std::runtime_error("Encoder GPU output contract violated");
++        }
++        const float length = *outs[1].GetTensorData<float>();
++        const auto shape = outs[0].GetTensorTypeAndShapeInfo().GetShape();
++        if (shape.size() != 3 || !std::isfinite(length) || length < 0 || length > shape[1]) {
++          throw std::runtime_error("Invalid encoder feature prefix length");
++        }
++        *valid_frames = std::min(*valid_frames, static_cast<int32_t>(length));
+@@ -416 +460 @@
+-  ForwardLLM(Ort::Value input_ids, Ort::Value audio_features,
++  ForwardLLM(Ort::Value input_ids, const Ort::Value &audio_features,
+@@ -441 +485,2 @@
+-    inputs.push_back(std::move(audio_features));
++    const bool gpu_audio = audio_features.GetTensorMemoryInfo().GetDeviceType() == OrtMemoryInfoDeviceType_GPU;
++    inputs.push_back(gpu_audio ? Ort::Value(nullptr) : View(const_cast<Ort::Value *>(&audio_features)));
+@@ -445,3 +490,5 @@
 -    for (const auto &kv : cache_kv) {
 -      inputs.push_back(View(const_cast<Ort::Value *>(&kv.first)));
 -      inputs.push_back(View(const_cast<Ort::Value *>(&kv.second)));
@@ -222,19 +280,25 @@
 +        inputs.push_back(View(const_cast<Ort::Value *>(&kv.first)));
 +        inputs.push_back(View(const_cast<Ort::Value *>(&kv.second)));
 +      }
-@@ -466 +481,2 @@
+@@ -466 +513,2 @@
 -    if (use_cuda_iobinding_) {
 +    const bool webgpu_cache = full_kv_cache_ && config_.provider.find("webgpu") == 0;
-+    if (use_cuda_iobinding_ || full_kv_cache_) {
-@@ -470,0 +487,7 @@
++    if (use_cuda_iobinding_ || full_kv_cache_ || gpu_audio) {
+@@ -469 +517,12 @@
+-        binding.BindInput(input_names_ptr[i], inputs[i]);
++        if (i == 1 && gpu_audio) {
++          binding.BindInput(input_names_ptr[i], audio_features);
++        } else {
++          binding.BindInput(input_names_ptr[i], inputs[i]);
++        }
++      }
 +      if (full_kv_cache_) {
 +        // Bind owning values so any in-place output retains its buffer owner.
 +        for (size_t i = 0; i < cache_kv.size(); ++i) {
 +          binding.BindInput(input_names_ptr[4 + 2 * i], cache_kv[i].first);
 +          binding.BindInput(input_names_ptr[5 + 2 * i], cache_kv[i].second);
 +        }
-+      }
-@@ -473 +496,7 @@
+@@ -473 +532,7 @@
 -        binding.BindOutput(decoder_output_names_ptr_[i], cpu_mem_info_);
 +        if (webgpu_cache) {
 +          auto memory = GetWebGpuContext().devices.front().GetMemoryInfo(OrtDeviceMemoryType_DEFAULT);
@@ -243,45 +307,90 @@
 +        } else {
 +          binding.BindOutput(decoder_output_names_ptr_[i], cpu_mem_info_);
 +        }
-@@ -525,0 +555,5 @@
+@@ -525,0 +591,5 @@
 +      if (webgpu_cache &&
 +          (outputs[1 + 2 * i].GetTensorMemoryInfo().GetDeviceType() != OrtMemoryInfoDeviceType_GPU ||
 +           outputs[2 + 2 * i].GetTensorMemoryInfo().GetDeviceType() != OrtMemoryInfoDeviceType_GPU)) {
 +        throw std::runtime_error("WebGPU KV cache was copied to CPU");
 +      }
-@@ -534,0 +569 @@
+@@ -534,0 +605 @@
 +    if (full_kv_cache_ && batch != 1) throw std::runtime_error("GPU cache requires batch size one");
-@@ -585 +620 @@
+@@ -585 +656 @@
 -      const std::vector<std::pair<Ort::Value, Ort::Value>> &kv_delta,
 +      std::vector<std::pair<Ort::Value, Ort::Value>> kv_delta,
-@@ -592,0 +628,5 @@
+@@ -592,0 +664,5 @@
 +    }
 +
 +    if (full_kv_cache_) {
 +      cache_kv->swap(kv_delta);
 +      return;
-@@ -791,0 +832 @@
+@@ -791,0 +868,2 @@
 +  bool full_kv_cache_ = false;
-@@ -836 +877 @@
++  bool gpu_features_ = false;
+@@ -815 +893 @@
+-    Ort::Value conv_output, Ort::Value feature_attention_mask) {
++    Ort::Value conv_output, Ort::Value feature_attention_mask, int32_t *valid_frames) {
+@@ -817 +895 @@
+-                               std::move(feature_attention_mask));
++                               std::move(feature_attention_mask), valid_frames);
+@@ -822 +900 @@
+-    Ort::Value input_ids, Ort::Value audio_features, Ort::Value attention_mask,
++    Ort::Value input_ids, const Ort::Value &audio_features, Ort::Value attention_mask,
+@@ -825 +903 @@
+-  return impl_->ForwardLLM(std::move(input_ids), std::move(audio_features),
++  return impl_->ForwardLLM(std::move(input_ids), audio_features,
+@@ -836 +914 @@
 -    const std::vector<std::pair<Ort::Value, Ort::Value>> &kv_delta,
 +    std::vector<std::pair<Ort::Value, Ort::Value>> kv_delta,
-@@ -838 +879 @@
+@@ -838 +916 @@
 -  impl_->ApplyKvDeltaInplace(cache_kv, kv_delta, cache_position);
 +  impl_->ApplyKvDeltaInplace(cache_kv, std::move(kv_delta), cache_position);
 --- a/sherpa-onnx/csrc/offline-qwen3-asr-model.h
 +++ b/sherpa-onnx/csrc/offline-qwen3-asr-model.h
+@@ -42 +42 @@
+-                            Ort::Value feature_attention_mask);
++                            Ort::Value feature_attention_mask, int32_t *valid_frames);
+@@ -59 +59 @@
+-  ForwardLLM(Ort::Value input_ids, Ort::Value audio_features,
++  ForwardLLM(Ort::Value input_ids, const Ort::Value &audio_features,
 @@ -83 +83 @@
 -      const std::vector<std::pair<Ort::Value, Ort::Value>> &kv_delta,
 +      std::vector<std::pair<Ort::Value, Ort::Value>> kv_delta,
 --- a/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
 +++ b/sherpa-onnx/csrc/offline-recognizer-qwen3-asr-impl.cc
-@@ -962 +962 @@
+@@ -784 +784,2 @@
+-  Ort::Value trimmed_audio_features = TrimAudioFeatures(
++  const bool gpu_audio = audio_features.GetTensorMemoryInfo().GetDeviceType() == OrtMemoryInfoDeviceType_GPU;
++  Ort::Value trimmed_audio_features = gpu_audio ? std::move(audio_features) : TrimAudioFeatures(
+@@ -802 +803 @@
+-    float abs_max = TensorAbsMax(trimmed_audio_features, 1LL << 20);
++    float abs_max = gpu_audio ? 0.0f : TensorAbsMax(trimmed_audio_features, 1LL << 20);
+@@ -935 +936,2 @@
+-      trimmed_audio_features = TruncateAudioFeatures(
++      // GPU embeddings stay owned here; decoder placeholders gather only the retained prefix.
++      if (!gpu_audio) trimmed_audio_features = TruncateAudioFeatures(
+@@ -954 +956 @@
+-  Ort::Value audio_features_view = View(&trimmed_audio_features);
++
+@@ -957 +959 @@
+-      std::move(input_ids_tensor), std::move(audio_features_view),
++      std::move(input_ids_tensor), trimmed_audio_features,
+@@ -962 +964 @@
 -  model_->ApplyKvDeltaInplace(&cache_kv, kv_outputs, cache_position);
 +  model_->ApplyKvDeltaInplace(&cache_kv, std::move(kv_outputs), cache_position);
-@@ -976 +976,2 @@
+@@ -976 +978,2 @@
 -  const int32_t last_idx = context_len - 1;
 +  // The prepared GPU graph projects only the final hidden state.
 +  const int32_t last_idx = time_dim == 1 ? 0 : context_len - 1;
-@@ -1068 +1069 @@
+@@ -1060 +1063 @@
+-    Ort::Value audio_features_view2 = View(&trimmed_audio_features);
++
+@@ -1063 +1066 @@
+-        std::move(one_tensor), std::move(audio_features_view2),
++        std::move(one_tensor), trimmed_audio_features,
+@@ -1068 +1071 @@
 -    model_->ApplyKvDeltaInplace(&cache_kv, kv_outputs2, next_cache_position);
 +    model_->ApplyKvDeltaInplace(&cache_kv, std::move(kv_outputs2), next_cache_position);
+@@ -1221 +1224 @@
+-      std::move(conv_output), std::move(feature_attention_mask));
++      std::move(conv_output), std::move(feature_attention_mask), &valid_frames);

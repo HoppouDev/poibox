@@ -29,6 +29,10 @@ Audio capture and speech recognition with sherpa-onnx.
   the GPU between tokens. CPU models and Parakeet keep their existing layouts.
   V2 projects only the last hidden state into vocabulary logits during prefill;
   token sampling, EOS recovery and all KV cache updates remain unchanged.
+  The prepared encoder reports only a valid-prefix scalar to CPU. Frontend and
+  encoder embeddings stay on GPU and bind directly into the next session.
+  Zero-tail trimming and context limits affect placeholder counts; unused GPU
+  rows stay owned until decoding ends instead of being downloaded/copied.
 - The native WebGPU patch keeps Fourier decoder `/Cast_2` (boolean token mask
   to integer indices) on CPU between CPU Equal and CumSum, avoiding a synchronous
   GPU readback per token. Other decoder operations retain their placement.

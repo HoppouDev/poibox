@@ -670,6 +670,9 @@ fn recognizer_config(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecogn
 	config.feat_config.feature_dim = 128;
 	model.qwen3_asr.conv_frontend = Some(model_file(dir, "conv_frontend.onnx")?);
 	model.qwen3_asr.encoder = Some(model_file(dir, &format!("encoder.{variant}.onnx"))?);
+	if gpu && dir.join("encoder.q8-features-v1.onnx").is_file() {
+		model.qwen3_asr.encoder = Some(model_file(dir, "encoder.q8-features-v1.onnx")?);
+	}
 	model.qwen3_asr.decoder = Some(model_file(dir, &format!("decoder.{variant}.onnx"))?);
 	if gpu && dir.join("decoder.q8-cache-v2.onnx").is_file() {
 		model.qwen3_asr.decoder = Some(model_file(dir, "decoder.q8-cache-v2.onnx")?);
@@ -888,6 +891,8 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 	let mut updates = 0;
 	let mut cache_uploads = 0;
 	let mut projections = 0;
+	let mut feature_lengths = 0;
+	let mut feature_downloads = 0;
 	for entry in std::fs::read_dir(&dir).unwrap().flatten() {
 		if entry
 			.path()
@@ -898,6 +903,31 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 		}
 		let events: Vec<serde_json::Value> =
 			serde_json::from_slice(&std::fs::read(entry.path()).unwrap()).unwrap();
+		for event in &events {
+			if event["name"] == "poibox_features/valid_length_kernel_time" {
+				assert_eq!(event["args"]["provider"], "WebGpuExecutionProvider");
+				feature_lengths += 1;
+			}
+			if event["args"]["op_name"] == "MemcpyToHost"
+				&& event["args"]["input_type_shape"]
+					.as_array()
+					.is_some_and(|types| {
+						types.iter().any(|shape| {
+							shape
+								.get("float")
+								.and_then(serde_json::Value::as_array)
+								.is_some_and(|dims| {
+									dims.len() == 3
+										&& dims[1].as_u64().is_some_and(|n| n > 1)
+										&& dims[2]
+											.as_u64()
+											.is_some_and(|n| (256..10_000).contains(&n))
+								})
+						})
+					}) {
+				feature_downloads += 1;
+			}
+		}
 		if !events
 			.iter()
 			.any(|event| event["name"] == "/CumSum_kernel_time")
@@ -952,6 +982,8 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 	assert!(casts > 1, "multiple decoder iterations required");
 	assert!(updates > 0, "GPU cache updates absent from profile");
 	assert!(projections > 1, "last-token projection missing");
+	assert!(feature_lengths > 0, "GPU prefix reduction missing");
+	assert_eq!(feature_downloads, 0, "audio embeddings downloaded to CPU");
 	assert!(
 		cache_uploads <= updates / casts,
 		"cache uploaded on later tokens: {cache_uploads} uploads, {updates} updates, {casts} tokens"

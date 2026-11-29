@@ -230,10 +230,11 @@ def run(
                             child.kill()
                             child.wait()
                     cleanup(child.pid)
-        cached = models / speech_directory(gpu=True) / "decoder.q8-cache-v2.onnx"
-        if cached.is_file():
-            model_hashes[str(cached.relative_to(models))] = sha256(cached)
-            (output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        for name in ("decoder.q8-cache-v2.onnx", "encoder.q8-features-v1.onnx"):
+            prepared = models / speech_directory(gpu=True) / name
+            if prepared.is_file():
+                model_hashes[str(prepared.relative_to(models))] = sha256(prepared)
+        (output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         logger.info("Completed {}; report {}", name, report(output, clips))
 
 

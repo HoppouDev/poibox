@@ -50,6 +50,10 @@ Downloads what poibox needs into the data folder
   V2 slices the last hidden state before vocabulary projection, producing only
   one logits row during prefill. The native first-token sampler accepts that
   row while preserving sampling and first-EOS fallback behavior.
+  It also prepares `encoder.q8-features-v1.onnx`, sharing encoder weights and
+  adding a scalar valid-prefix reduction with the native trim's 1e-6 threshold.
+  Embeddings remain on GPU, including trailing zeros; decoder placeholders
+  gather only the valid prefix, preserving silence and context-limit behavior.
 - `prepare_kokoro_gpu_noise` derives `model.q8-noise-v1.onnx`, keeping original
   weights and random-node attributes. Each CPU RandomNormalLike receives a CPU
   zero template from activation shape metadata; activation values never need

@@ -106,6 +106,9 @@ def model_files(model: Path, gpu: bool) -> list[Path]:
         cached = model / "decoder.q8-cache-v2.onnx"
         if gpu and cached.is_file():
             files.append(cached)
+        features = model / "encoder.q8-features-v1.onnx"
+        if gpu and features.is_file():
+            files.append(features)
     return files
 
 
