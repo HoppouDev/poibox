@@ -671,8 +671,8 @@ fn recognizer_config(dir: &Path, provider: &str) -> anyhow::Result<OfflineRecogn
 	model.qwen3_asr.conv_frontend = Some(model_file(dir, "conv_frontend.onnx")?);
 	model.qwen3_asr.encoder = Some(model_file(dir, &format!("encoder.{variant}.onnx"))?);
 	model.qwen3_asr.decoder = Some(model_file(dir, &format!("decoder.{variant}.onnx"))?);
-	if gpu && dir.join("decoder.q8-cache-v1.onnx").is_file() {
-		model.qwen3_asr.decoder = Some(model_file(dir, "decoder.q8-cache-v1.onnx")?);
+	if gpu && dir.join("decoder.q8-cache-v2.onnx").is_file() {
+		model.qwen3_asr.decoder = Some(model_file(dir, "decoder.q8-cache-v2.onnx")?);
 	}
 	for name in ["encoder", "decoder"] {
 		model_file(dir, &format!("{name}.{variant}.onnx.data"))?;
@@ -887,6 +887,7 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 	let mut casts = 0;
 	let mut updates = 0;
 	let mut cache_uploads = 0;
+	let mut projections = 0;
 	for entry in std::fs::read_dir(&dir).unwrap().flatten() {
 		if entry
 			.path()
@@ -904,6 +905,23 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 			continue;
 		}
 		for event in events {
+			if event["name"]
+				.as_str()
+				.is_some_and(|name| name.starts_with("/lm_head/"))
+				&& event["args"]["op_name"] == "MatMulNBits"
+			{
+				let shapes = event["args"]["input_type_shape"].as_array().unwrap();
+				let shape = shapes[0]
+					.as_object()
+					.unwrap()
+					.values()
+					.next()
+					.unwrap()
+					.as_array()
+					.unwrap();
+				assert_eq!(shape[1], 1, "projection includes unused prompt positions");
+				projections += 1;
+			}
 			if event["name"] == "/Cast_2_kernel_time" {
 				assert_eq!(event["args"]["provider"], "CPUExecutionProvider");
 				casts += 1;
@@ -933,6 +951,7 @@ fn fourier_keeps_token_indices_on_cpu_and_decoder_cache_on_gpu() {
 	}
 	assert!(casts > 1, "multiple decoder iterations required");
 	assert!(updates > 0, "GPU cache updates absent from profile");
+	assert!(projections > 1, "last-token projection missing");
 	assert!(
 		cache_uploads <= updates / casts,
 		"cache uploaded on later tokens: {cache_uploads} uploads, {updates} updates, {casts} tokens"

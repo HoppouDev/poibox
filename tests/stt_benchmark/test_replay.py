@@ -42,7 +42,7 @@ def test_model_hash_inputs_cover_both_recognizers_and_weight_sidecars(
         assert not any(path.name.endswith(".data") for path in files)
         assert model / "conv_frontend.onnx" not in files
         (model / "tokens.txt").unlink()
-    cached = model / "decoder.q8-cache-v1.onnx"
+    cached = model / "decoder.q8-cache-v2.onnx"
     cached.touch()
     assert cached in model_files(model, True)
     assert cached not in model_files(model, False)

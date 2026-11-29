@@ -278,6 +278,10 @@
 @@ -962 +962 @@
 -  model_->ApplyKvDeltaInplace(&cache_kv, kv_outputs, cache_position);
 +  model_->ApplyKvDeltaInplace(&cache_kv, std::move(kv_outputs), cache_position);
-@@ -1068 +1068 @@
+@@ -976 +976,2 @@
+-  const int32_t last_idx = context_len - 1;
++  // The prepared GPU graph projects only the final hidden state.
++  const int32_t last_idx = time_dim == 1 ? 0 : context_len - 1;
+@@ -1068 +1069 @@
 -    model_->ApplyKvDeltaInplace(&cache_kv, kv_outputs2, next_cache_position);
 +    model_->ApplyKvDeltaInplace(&cache_kv, std::move(kv_outputs2), next_cache_position);

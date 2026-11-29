@@ -230,7 +230,7 @@ def run(
                             child.kill()
                             child.wait()
                     cleanup(child.pid)
-        cached = models / speech_directory(gpu=True) / "decoder.q8-cache-v1.onnx"
+        cached = models / speech_directory(gpu=True) / "decoder.q8-cache-v2.onnx"
         if cached.is_file():
             model_hashes[str(cached.relative_to(models))] = sha256(cached)
             (output / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")

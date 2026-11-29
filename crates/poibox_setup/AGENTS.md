@@ -40,13 +40,16 @@ Downloads what poibox needs into the data folder
   Existing source downloads are converted without downloading again. Original
   files stay available as references; GPU installation requires all Q8 outputs.
   `prepares_downloaded_gpu_models` exercises this offline upgrade (ignored).
-- `prepare_fourier_gpu_cache` derives `decoder.q8-cache-v1.onnx` from the Q8
+- `prepare_fourier_gpu_cache` derives `decoder.q8-cache-v2.onnx` from the Q8
   decoder, sharing its existing weight sidecar. It adds fixed-size ScatterND
   cache outputs and marks them with `poibox_full_kv_cache=1`; the original graph
   stays available for older app versions. Files publish through an atomic temp
   file. GPU installation and app startup prepare missing variants locally.
   The native decoder binds these cache outputs to GPU memory and reuses them as
   the next iteration's inputs, rather than copying the entire cache each token.
+  V2 slices the last hidden state before vocabulary projection, producing only
+  one logits row during prefill. The native first-token sampler accepts that
+  row while preserving sampling and first-EOS fallback behavior.
 - `prepare_kokoro_gpu_noise` derives `model.q8-noise-v1.onnx`, keeping original
   weights and random-node attributes. Each CPU RandomNormalLike receives a CPU
   zero template from activation shape metadata; activation values never need

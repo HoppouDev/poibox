@@ -27,6 +27,8 @@ Audio capture and speech recognition with sherpa-onnx.
   STT uses it when present; original Q8 models remain supported. Native metadata
   selects fixed-cache updates and GPU I/O binding, retaining cache tensors on
   the GPU between tokens. CPU models and Parakeet keep their existing layouts.
+  V2 projects only the last hidden state into vocabulary logits during prefill;
+  token sampling, EOS recovery and all KV cache updates remain unchanged.
 - The native WebGPU patch keeps Fourier decoder `/Cast_2` (boolean token mask
   to integer indices) on CPU between CPU Equal and CumSum, avoiding a synchronous
   GPU readback per token. Other decoder operations retain their placement.

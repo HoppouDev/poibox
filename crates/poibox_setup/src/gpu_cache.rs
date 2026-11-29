@@ -7,7 +7,7 @@ use onnx_rs::ast::*;
 
 /// Prepares a versioned decoder graph that shares the existing Q8 weight sidecar.
 pub fn prepare(dir: &Path) -> anyhow::Result<()> {
-	let output = dir.join("decoder.q8-cache-v1.onnx");
+	let output = dir.join("decoder.q8-cache-v2.onnx");
 	if output.is_file() {
 		return Ok(());
 	}
@@ -49,6 +49,48 @@ fn convert(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
 			.any(|node| node.name.starts_with("poibox_kv/")),
 		"decoder cache already converted"
 	);
+	let head = graph
+		.node
+		.iter()
+		.position(|node| {
+			node.name.starts_with("/lm_head/") && node.op_type == OpType::Custom("MatMulNBits")
+		})
+		.context("decoder vocabulary projection missing")?;
+	ensure!(
+		!graph.node[head].input.is_empty(),
+		"projection input missing"
+	);
+	let hidden = graph.node[head].input[0];
+	graph.initializer.extend([
+		TensorProto::from_i64("poibox_logits/start", vec![1], vec![-1]),
+		TensorProto::from_i64("poibox_logits/end", vec![1], vec![i64::MAX]),
+		TensorProto::from_i64("poibox_logits/axis", vec![1], vec![1]),
+	]);
+	graph.node[head].input[0] = "poibox_logits/last_hidden";
+	graph.node.insert(
+		head,
+		Node {
+			name: "poibox_logits/last_hidden",
+			op_type: OpType::Slice,
+			input: vec![
+				hidden,
+				"poibox_logits/start",
+				"poibox_logits/end",
+				"poibox_logits/axis",
+			],
+			output: vec!["poibox_logits/last_hidden"],
+			..Default::default()
+		},
+	);
+	if let Some(TypeProto {
+		value: Some(TypeValue::Tensor(tensor)),
+		..
+	}) = &mut graph.output[0].r#type
+	{
+		let shape = tensor.shape.as_mut().context("logits shape missing")?;
+		ensure!(shape.dim.len() == 3, "logits must have rank three");
+		shape.dim[1].value = Dimension::Value(1);
+	}
 	let names: Vec<_> = (0..graph.output.len() - 1)
 		.map(|i| {
 			[
@@ -172,6 +214,14 @@ mod tests {
 				version: 18,
 			}],
 			graph: Some(Graph {
+				node: vec![Node {
+					name: "/lm_head/MatMul",
+					domain: "com.microsoft",
+					op_type: OpType::Custom("MatMulNBits"),
+					input: vec!["hidden", "weights"],
+					output: vec!["logits"],
+					..Default::default()
+				}],
 				input: ["ids", "audio", "mask", "cache_position", "key", "value"]
 					.into_iter()
 					.map(|name| ValueInfo {
@@ -203,6 +253,14 @@ mod tests {
 		let converted = onnx_rs::parse(&bytes).unwrap();
 		let graph = converted.graph.unwrap();
 		assert_eq!(graph.output[0].name, "logits");
+		let head = graph
+			.node
+			.iter()
+			.position(|node| node.name == "/lm_head/MatMul")
+			.unwrap();
+		assert_eq!(graph.node[head].input[0], "poibox_logits/last_hidden");
+		assert_eq!(graph.node[head - 1].op_type, OpType::Slice);
+		assert_eq!(graph.node[head - 1].input[0], "hidden");
 		assert_eq!(graph.output[1].r#type, Some(tensor_type.clone()));
 		assert_eq!(graph.output[2].r#type, Some(tensor_type));
 		assert_eq!(
