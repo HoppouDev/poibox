@@ -3,7 +3,10 @@
 Rate-limited sender for the VRChat chatbox over OSC.
 
 - `Chatbox::new()` runs a current-thread tokio runtime on its own thread.
-  VRChat is found with OSCQuery/mDNS via `vrchat_osc`.
+  VRChat is found with OSCQuery/mDNS via `vrchat_osc`. Only addresses belonging
+  to this machine are accepted. OSC and OSCQuery ports must share the client
+  name and IP; one complete pair receives text, typing and commands. Avatar
+  type queries and writes use that same pair, never a wildcard broadcast.
 - `set(text)` is latest-wins (`tokio::sync::watch`) and ignores repeats. Long
   text is paged: public `pages()` splits at spaces into pages within
   `MAX_CHARS` (144) UTF-16 units and `MAX_LINES` (9) lines, splitting only
@@ -21,7 +24,8 @@ Rate-limited sender for the VRChat chatbox over OSC.
   It replaces one OS thread per delayed chatbox update.
 - `query(path)` and `send(address, Value)` (async, any runtime) go through a
   request channel to a fourth task on the OSC runtime. `query` reads VRChat's
-  OSCQuery node (`get_parameter`) and lists endpoints as `path type = value`,
+  OSCQuery node (`get_parameter_from_addr`) and lists endpoints as
+  `path type = value`,
   sorted, capped at 200 lines. `send` reads an avatar parameter's declared type
   tag first (`T`/`F`, `i`, `f`) and converts the value (`typed`), text included:
   models send "false" or "0.5" as strings; other addresses use the value as

@@ -1,12 +1,14 @@
 //! Rate-limited VRChat chatbox output, discovered through OSCQuery.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot, watch};
-use vrchat_osc::VRChatOsc;
 use vrchat_osc::models::OscNode;
 use vrchat_osc::rosc::{OscMessage, OscPacket, OscType};
+use vrchat_osc::{ServiceType, VRChatOsc};
 
 /// VRChat's chatbox text budget, counted in UTF-16 code units.
 pub const MAX_CHARS: usize = 144;
@@ -137,22 +139,111 @@ async fn run(
 		Ok(osc) => osc,
 		Err(e) => return tracing::error!("failed to start OSC: {e}"),
 	};
+	let services = Arc::new(Mutex::new(BTreeMap::new()));
+	let discovered = services.clone();
+	osc.on_connect(move |service| {
+		let (service, query) = match service {
+			ServiceType::Osc(service) => (service, false),
+			ServiceType::OscQuery(service) => (service, true),
+			_ => return,
+		};
+		let addr = service.addr();
+		if !service.name().starts_with("VRChat-Client-") || !local_address(addr.ip()) {
+			return;
+		}
+		let mut services = discovered.lock().unwrap();
+		let ports: &mut [Option<u16>; 2] = services
+			.entry((service.name().to_owned(), addr.ip()))
+			.or_default();
+		ports[usize::from(query)] = Some(addr.port());
+	})
+	.await;
+	let connection = Connection {
+		osc: &osc,
+		services,
+	};
 	// Separate tasks, so the text rate limit never delays the indicator.
 	tokio::join!(
-		send_text(&osc, rx),
-		send_typing(&osc, typing),
+		send_text(&connection, rx),
+		send_typing(&connection, typing),
 		send_delayed(delayed, &text),
-		handle_requests(&osc, requests)
+		handle_requests(&connection, requests)
 	);
 	osc.shutdown().await;
 }
 
-const CLIENT: &str = "VRChat-Client-*";
+// Binding an advertised address verifies it belongs to this machine, including
+// VPN/secondary interfaces; never trust a LAN service name alone.
+fn local_address(ip: IpAddr) -> bool {
+	!ip.is_unspecified()
+		&& !ip.is_multicast()
+		&& (ip.is_loopback() || std::net::UdpSocket::bind((ip, 0)).is_ok())
+}
+
+type Services = BTreeMap<(String, IpAddr), [Option<u16>; 2]>;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Client {
+	osc: SocketAddr,
+	query: SocketAddr,
+}
+
+struct Connection<'a> {
+	osc: &'a VRChatOsc,
+	services: Arc<Mutex<Services>>,
+}
+
+fn clients(services: &Services) -> impl Iterator<Item = Client> + '_ {
+	services.iter().filter_map(|((_, ip), ports)| {
+		Some(Client {
+			osc: SocketAddr::new(*ip, ports[0]?),
+			query: SocketAddr::new(*ip, ports[1]?),
+		})
+	})
+}
+
+#[test]
+fn only_complete_client_pairs_are_selected() {
+	let ip = "127.0.0.1".parse().unwrap();
+	let other_ip = "127.0.0.2".parse().unwrap();
+	let mut services = Services::new();
+	services.insert(("VRChat-Client-a".into(), ip), [Some(9000), None]);
+	services.insert(("VRChat-Client-a".into(), other_ip), [None, Some(9001)]);
+	assert!(clients(&services).next().is_none());
+	services.insert(("VRChat-Client-b".into(), ip), [Some(9002), Some(9003)]);
+	services.insert(("VRChat-Client-c".into(), ip), [Some(9004), Some(9005)]);
+	let selected = clients(&services).next().unwrap();
+	assert_eq!(selected.osc, SocketAddr::new(ip, 9002));
+	assert_eq!(selected.query, SocketAddr::new(ip, 9003));
+	assert!(local_address(ip));
+	assert!(!local_address("0.0.0.0".parse().unwrap()));
+	assert!(!local_address("224.0.0.1".parse().unwrap()));
+	assert!(!local_address("192.0.2.1".parse().unwrap()));
+}
+
+impl Connection<'_> {
+	fn client(&self) -> Result<Client, String> {
+		clients(&self.services.lock().unwrap())
+			.next()
+			.ok_or_else(|| "Local VRChat was not found".to_owned())
+	}
+
+	async fn send(&self, packet: OscPacket) -> Result<usize, String> {
+		let Ok(client) = self.client() else {
+			return Ok(0);
+		};
+		self.osc
+			.send_to_addr(packet, client.osc)
+			.await
+			.map(|()| 1)
+			.map_err(|error| error.to_string())
+	}
+}
 /// Endpoint lines returned by one query, so a large avatar stays readable.
 const MAX_ENDPOINTS: usize = 200;
 
 /// Ends when the `Chatbox` is dropped.
-async fn handle_requests(osc: &VRChatOsc, mut rx: mpsc::UnboundedReceiver<Request>) {
+async fn handle_requests(osc: &Connection<'_>, mut rx: mpsc::UnboundedReceiver<Request>) {
 	while let Some(request) = rx.recv().await {
 		match request {
 			Request::Query(path, reply) => {
@@ -178,25 +269,19 @@ async fn handle_requests(osc: &VRChatOsc, mut rx: mpsc::UnboundedReceiver<Reques
 	}
 }
 
-async fn fetch_node(osc: &VRChatOsc, path: &str) -> Result<OscNode, String> {
-	// The fetch is a bare HTTP request; a stalled VRChat must not hang every later request.
-	let results = tokio::time::timeout(Duration::from_secs(5), osc.get_parameter(path, CLIENT))
-		.await
-		.map_err(|_| "VRChat did not answer over OSCQuery in time".to_owned())?;
-	// Stale services from earlier VRChat sessions fail fast; any live one wins.
-	let mut first_error = None;
-	for (_, result) in results {
-		match result {
-			Ok(node) => return Ok(node),
-			Err(error) => {
-				first_error.get_or_insert(error);
-			}
-		}
-	}
-	Err(first_error.map_or_else(
-		|| "VRChat was not found on the network".to_owned(),
-		|error| format!("VRChat has no OSCQuery node at {path}: {error}"),
-	))
+async fn fetch_node(osc: &Connection<'_>, path: &str) -> Result<OscNode, String> {
+	let client = osc.client()?;
+	fetch_from(osc, client, path).await
+}
+
+async fn fetch_from(osc: &Connection<'_>, client: Client, path: &str) -> Result<OscNode, String> {
+	tokio::time::timeout(
+		Duration::from_secs(5),
+		osc.osc.get_parameter_from_addr(path, client.query),
+	)
+	.await
+	.map_err(|_| "VRChat did not answer over OSCQuery in time".to_owned())?
+	.map_err(|error| format!("VRChat has no OSCQuery node at {path}: {error}"))
 }
 
 /// `path type = value` for every endpoint under `node`, sorted by path.
@@ -226,12 +311,13 @@ fn endpoints(node: &OscNode, lines: &mut Vec<String>) {
 	}
 }
 
-async fn send_value(osc: &VRChatOsc, address: &str, value: Value) -> Result<(), String> {
+async fn send_value(osc: &Connection<'_>, address: &str, value: Value) -> Result<(), String> {
 	if !address.starts_with('/') {
 		return Err("OSC addresses start with /".to_owned());
 	}
+	let client = osc.client()?;
 	let declared = if address.starts_with("/avatar/parameters/") {
-		let node = fetch_node(osc, address).await?;
+		let node = fetch_from(osc, client, address).await?;
 		node.osc_type
 			.as_ref()
 			.and_then(|t| serde_json::to_value(t).ok())
@@ -243,11 +329,10 @@ async fn send_value(osc: &VRChatOsc, address: &str, value: Value) -> Result<(), 
 		addr: address.to_owned(),
 		args: vec![arg],
 	};
-	match osc.send(OscPacket::Message(message), CLIENT).await {
-		Ok(0) => Err("VRChat was not found on the network".to_owned()),
-		Ok(_) => Ok(()),
-		Err(error) => Err(format!("Could not send: {error}")),
-	}
+	osc.osc
+		.send_to_addr(OscPacket::Message(message), client.osc)
+		.await
+		.map_err(|error| format!("Could not send: {error}"))
 }
 
 /// `value` as the OSC argument a declared type tag (`T`/`F`, `i`, `f`, `s`) expects.
@@ -350,7 +435,7 @@ fn a_reply_queued_with_playback_follows_pending_user_text() {
 }
 
 /// Ends when the `Chatbox` is dropped.
-async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
+async fn send_typing(osc: &Connection<'_>, mut rx: watch::Receiver<bool>) {
 	// Like text, an indicator that reached no client yet is retried briefly.
 	let mut retries = 0;
 	while rx.changed().await.is_ok() {
@@ -358,10 +443,7 @@ async fn send_typing(osc: &VRChatOsc, mut rx: watch::Receiver<bool>) {
 			addr: "/chatbox/typing".into(),
 			args: vec![OscType::Bool(*rx.borrow_and_update())],
 		};
-		match osc
-			.send(OscPacket::Message(message), "VRChat-Client-*")
-			.await
-		{
+		match osc.send(OscPacket::Message(message)).await {
 			Ok(0) if retries < 5 => {
 				retries += 1;
 				rx.mark_changed();
@@ -378,7 +460,7 @@ fn reading_time(page: &str) -> Duration {
 	MIN_INTERVAL.max(Duration::from_millis(60) * page.encode_utf16().count() as u32)
 }
 
-async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
+async fn send_text(osc: &Connection<'_>, mut rx: watch::Receiver<String>) {
 	// Resends of text that reached no client, so a sentence spoken before
 	// discovery finishes isn't lost, without stale text appearing much later.
 	let mut retries = 0;
@@ -403,10 +485,7 @@ async fn send_text(osc: &VRChatOsc, mut rx: watch::Receiver<String>) {
 				OscType::Bool(false),
 			],
 		};
-		match osc
-			.send(OscPacket::Message(message), "VRChat-Client-*")
-			.await
-		{
+		match osc.send(OscPacket::Message(message)).await {
 			Ok(0) if retries < 5 => {
 				tracing::debug!("no VRChat client found yet");
 				retries += 1;
