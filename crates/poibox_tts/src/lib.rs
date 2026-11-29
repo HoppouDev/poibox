@@ -184,25 +184,9 @@ impl Playback {
 				if let Some(path) = sound {
 					match decode(&path) {
 						Ok((samples, rate)) => {
-							if !active.load(Ordering::Relaxed) {
+							let Some(delay) = queue_sound(&outputs, &samples, rate, &active) else {
 								break;
-							}
-							let delay = buffered(&outputs);
-							for (_, queue, output_rate, failed) in outputs.iter() {
-								if failed.load(Ordering::Relaxed) {
-									continue;
-								}
-								let Some(resampler) =
-									LinearResampler::create(rate as i32, *output_rate as i32)
-								else {
-									continue;
-								};
-								let samples = resampler.resample(&samples, true);
-								let mut queue = queue.lock().unwrap();
-								if !failed.load(Ordering::Relaxed) {
-									queue.extend(samples);
-								}
-							}
+							};
 							tracing::info!(utterance = id, path = %path.display(), "sound queued for playback");
 							if let Some(notify) = on_sentence.as_mut() {
 								notify(
@@ -366,6 +350,67 @@ fn wait_for_room(outputs: &[Output], active: &AtomicBool) -> bool {
 		std::thread::sleep(std::time::Duration::from_millis(50));
 	}
 	false
+}
+
+/// Sounds share speech backpressure; one decoded file is bounded to 30 seconds.
+fn queue_sound(
+	outputs: &[Output],
+	samples: &[f32],
+	rate: u32,
+	active: &AtomicBool,
+) -> Option<std::time::Duration> {
+	if !wait_for_room(outputs, active) {
+		return None;
+	}
+	let delay = buffered(outputs);
+	for (_, queue, output_rate, failed) in outputs {
+		if failed.load(Ordering::Relaxed) {
+			continue;
+		}
+		let Some(resampler) = LinearResampler::create(rate as i32, *output_rate as i32) else {
+			continue;
+		};
+		let samples = resampler.resample(samples, true);
+		let mut queue = queue.lock().unwrap();
+		if !failed.load(Ordering::Relaxed) {
+			queue.extend(samples);
+		}
+	}
+	Some(delay)
+}
+
+#[test]
+fn repeated_sounds_wait_for_playback_and_stop_cancels_the_queue() {
+	let queue = Arc::new(Mutex::new(VecDeque::new()));
+	let stream = queue.clone();
+	let outputs = vec![(
+		LinearResampler::create(1000, 1000).unwrap(),
+		queue.clone(),
+		1000,
+		Arc::new(AtomicBool::new(false)),
+	)];
+	let active = AtomicBool::new(true);
+	let samples = vec![0.0; 16_000];
+	assert_eq!(
+		queue_sound(&outputs, &samples, 1000, &active),
+		Some(std::time::Duration::ZERO)
+	);
+	queue_sound(&outputs, &samples, 1000, &active).unwrap();
+	assert!(buffered(&outputs) > MAX_AHEAD);
+	let consumer = std::thread::spawn(move || {
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		stream.lock().unwrap().drain(..16_000);
+	});
+	let delay = queue_sound(&outputs, &samples, 1000, &active).unwrap();
+	consumer.join().unwrap();
+	assert!(delay <= MAX_AHEAD);
+	assert!(
+		buffered(&outputs) <= MAX_AHEAD + std::time::Duration::from_secs(MAX_SOUND_SECONDS as u64)
+	);
+	let before = queue.lock().unwrap().len();
+	active.store(false, Ordering::Relaxed);
+	assert!(queue_sound(&outputs, &samples, 1000, &active).is_none());
+	assert_eq!(queue.lock().unwrap().len(), before);
 }
 
 /// Audio already waiting on the primary output: how long until new audio starts.
