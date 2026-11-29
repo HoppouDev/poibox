@@ -35,10 +35,14 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   live toggle resumes partials without restarting. Devices, models and speaking
   are locked while running. VAD stays on CPU even when recognition and synthesis
   use the selected GPU.
-- `poi.rs`: a final that is only "poi" (case/punctuation ignored) plays a
-  random supported file from `poi_sound_folder` through `Playback::play_sound`
-  instead of speaking. The folder is mirrored live; the rfd folder dialog runs
-  on its own thread and `poll()` collects the result. Chatbox text is unchanged.
+- `poi.rs`: `pieces()` splits a final at every "poi" word (case/punctuation
+  ignored). Each one plays its own random supported file from
+  `poi_sound_folder` through `Playback::play_sound`, queued in order between
+  `say_then` calls for the surrounding words; finals without one are spoken
+  whole. All pieces share one sentence callback, so captions join with
+  punctuation intact and typing ends once. The folder is mirrored live; the rfd
+  folder dialog runs on its own thread and `poll()` collects the result.
+  Chatbox text is unchanged.
 - `chatbox_per_sentence` (on by default, live): while speaking, skip interim
   chatbox text and, after each sentence's playback delay (`Chatbox::set_after`,
   holding only a `Weak` chatbox), send the text built by `spoken::Spoken`. It

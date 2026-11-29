@@ -557,12 +557,31 @@ impl App {
 								}) as poibox_tts::OnSentence
 							});
 							let folder = poi_folder.lock().unwrap().clone();
-							match (!folder.is_empty() && poi::is_poi(&text))
-								.then(|| poi::pick(folder.as_ref()))
-								.flatten()
-							{
-								Some(sound) => playback.play_sound(&sound, &text, on_sentence),
-								None => playback.say_then(&text, on_sentence),
+							let pieces = if folder.is_empty() {
+								Vec::new()
+							} else {
+								poi::pieces(&text, folder.as_ref())
+							};
+							if !pieces.iter().any(|p| matches!(p, poi::Piece::Sound(..))) {
+								playback.say_then(&text, on_sentence);
+							} else {
+								// One callback for all pieces: captions join, and typing ends once.
+								let shared = on_sentence.map(|f| Arc::new(Mutex::new(f)));
+								for piece in pieces {
+									let part = shared.clone().map(|f| {
+										Box::new(move |s: &str, delay, length| {
+											(f.lock().unwrap())(s, delay, length);
+										}) as poibox_tts::OnSentence
+									});
+									match piece {
+										poi::Piece::Speech(speech) => {
+											playback.say_then(&speech, part)
+										}
+										poi::Piece::Sound(sound, word) => {
+											playback.play_sound(&sound, &word, part);
+										}
+									}
+								}
 							}
 						}
 						if is_final
