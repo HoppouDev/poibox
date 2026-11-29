@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import cast
 
 from .dataset import Clip
-from .replay import Row, model_files, score
+from .replay import Row, model_files, prepare_gpu_graphs, score
 
 
 def test_replay_scores_missed_speech_and_noise_separately() -> None:
@@ -50,3 +50,20 @@ def test_model_hash_inputs_cover_both_recognizers_and_weight_sidecars(
     features.touch()
     assert features in model_files(model, True)
     assert features not in model_files(model, False)
+
+
+def test_only_gpu_fourier_replays_prepare_graphs_like_the_app(tmp_path: Path) -> None:
+    calls = tmp_path / "calls"
+    binary = tmp_path / "replay"
+    binary.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n')
+    binary.chmod(0o755)
+    model = tmp_path / "model"
+    model.mkdir()
+    log = tmp_path / "prepare.log"
+    prepare_gpu_graphs(binary, model, False, log, {})
+    assert not calls.exists()
+    prepare_gpu_graphs(binary, model, True, log, {})
+    assert calls.read_text() == f"--prepare {model}\n"
+    (model / "tokens.txt").touch()
+    prepare_gpu_graphs(binary, model, True, log, {})
+    assert calls.read_text().count("--prepare") == 1

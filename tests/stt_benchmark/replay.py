@@ -136,15 +136,41 @@ def compile_replay(output: Path, gpu: bool) -> Path:
         )
     )
     (workspace / "driver/src/main.rs").write_text("""fn main() -> anyhow::Result<()> {
+        let mut args = std::env::args().skip(1);
+        let first = args.next().expect("job JSON or --prepare DIR");
+        if first == "--prepare" {
+            // Same as the app's GPU start: a failure keeps the original decoder.
+            let dir = args.next().expect("model directory");
+            if let Err(error) = poibox_setup::prepare_fourier_gpu_cache(std::path::Path::new(&dir)) {
+                eprintln!("GPU cache preparation unavailable; using original decoder: {error:#}");
+            }
+            return Ok(());
+        }
         #[cfg(feature="gpu")] { unsafe extern "C" { fn PoiboxInitWebGpu() -> *const std::ffi::c_char; }
         let error = unsafe { PoiboxInitWebGpu() }; anyhow::ensure!(error.is_null(), "WebGPU init failed"); }
-        poibox_stt::replay::run(std::path::Path::new(&std::env::args().nth(1).expect("job JSON")))
+        poibox_stt::replay::run(std::path::Path::new(&first))
     }""")
     binary = build(False, gpu, workspace)
     saved = output / "stt-replay"
     shutil.copy2(binary, saved)
     shutil.copytree(workspace, output / "sources")
     return saved
+
+
+def prepare_gpu_graphs(
+    binary: Path, model: Path, gpu: bool, log: Path, environment: dict[str, str]
+) -> None:
+    """Derive Fourier's GPU cache/feature graphs as the app does before loading."""
+    if not gpu or (model / "tokens.txt").is_file():
+        return
+    with log.open("w") as stream:
+        subprocess.run(
+            [str(binary), "--prepare", str(model)],
+            env=environment,
+            stdout=stream,
+            stderr=stream,
+            check=True,
+        )
 
 
 @app.command()
@@ -170,14 +196,21 @@ def run(
         / "poibox/models"
         / speech_directory(gpu=gpu)
     )
-    hashes = {str(path): sha256(path) for path in model_files(model, gpu)}
     if output.exists() and any(output.iterdir()):
         raise ValueError("Choose an empty result directory")
     output.mkdir(parents=True, exist_ok=True)
     output = output.resolve()
     (output / "manifest.json").write_text(json.dumps(clips, indent=2) + "\n")
-    (output / "model-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
+    environment = os.environ.copy()
+    if gpu:
+        environment["LD_LIBRARY_PATH"] = str(
+            ROOT / "target/gpu-native/webgpu-install/lib"
+        )
     binary = compile_replay(output, gpu)
+    prepare_gpu_graphs(binary, model, gpu, output / "prepare.log", environment)
+    # Hashed after preparation so the prepared graphs actually used are recorded.
+    hashes = {str(path): sha256(path) for path in model_files(model, gpu)}
+    (output / "model-hashes.json").write_text(json.dumps(hashes, indent=2) + "\n")
     profile = output / "provider.txt"
     profile.write_text(
         "SessionConfig.session.intra_op.allow_spinning=0\nSessionConfig.session.inter_op.allow_spinning=0\n"
@@ -196,11 +229,6 @@ def run(
     }
     path = output / "job.json"
     path.write_text(json.dumps(job, indent=2) + "\n")
-    environment = os.environ.copy()
-    if gpu:
-        environment["LD_LIBRARY_PATH"] = str(
-            ROOT / "target/gpu-native/webgpu-install/lib"
-        )
     with (output / "run.log").open("w") as log:
         subprocess.run(
             [str(binary), str(path)],

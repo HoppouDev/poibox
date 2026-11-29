@@ -65,7 +65,10 @@ selected manifest and exact instrumented sources alongside the measurements.
 `uv run python -m tests.stt_benchmark.replay RESULT_DIR` replays the dataset
 through the actual capture/downmix, streaming resampler, Silero VAD and Fourier
 without audio devices or synthesis. `--gpu` selects Q8 recognition; VAD always
-runs on CPU. Replay keeps partial decoding enabled to exercise that path;
+runs on CPU. GPU Fourier replays first run the binary's `--prepare DIR` mode
+to derive the cache/feature graphs like the app, then hash the model files;
+without them decoding falls back to plain Q8 and runs about 2.8× slower.
+Replay keeps partial decoding enabled to exercise that path;
 `--model PATH` selects a reference model, and `--manifest PATH` selects a saved
 subset. `--repeats N` defaults to two. One second of pre-roll and three seconds
 of silence follow each recording; VAD resets per clip, with no forced EOF flush.
