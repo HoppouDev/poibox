@@ -35,6 +35,8 @@ app, so it never starts SteamVR itself). Building needs CMake.
   A fence covers uploads and OpenVR copies; this queue is never shared with
   desktop rendering. Graphics resources outlive OpenVR shutdown, including
   when the panel is disabled or SteamVR reconnects.
+  Frame requests pace the UI renderer; it can reuse an unchanged image instead
+  of rendering/readback/uploading another frame at every vsync.
 - Ignored `creates_and_destroys_native_dashboard_panel` needs running SteamVR
   and no other poibox instance. It checks registration, pixel mouse scale,
   persistent image updates and cleanup.

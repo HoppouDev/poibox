@@ -246,6 +246,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   unchanged. Pointer cancellation on hiding releases drags
   without clicking controls. Desktop updates remain at 100 ms while selected.
   `Desktop::drop` stops and joins rendering before shared `App` teardown.
+- Visible dashboard passes follow controller input, egui repaint deadlines and
+  state polling (100 ms active, 1 s idle). Desktop/Jarvis immediate repaints
+  propagate to the panel. Unchanged shapes/scale without texture updates skip
+  GPU painting and readback; animations and input retain compositor pacing.
+  `static_dashboard_skips_gpu_readback_and_changed_text_repaints` verifies real
+  headless rendering without SteamVR (ignored, needs a WGPU adapter).
 - `steamvr_panel` defaults to true. The Recording dashboard card controls
   registration; footer controls open the panel or exit the app. Settings save
   waits for both desktop and controller drags. `App::drop` stops and joins the

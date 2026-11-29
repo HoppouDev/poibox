@@ -20,6 +20,13 @@ impl Desktop {
 	pub(super) fn new(mut app: App, creator: &eframe::CreationContext<'_>) -> Self {
 		app.attach_jarvis(&creator.egui_ctx);
 		let running = Arc::new(AtomicBool::new(true));
+		let desktop_repaint = Arc::new(AtomicBool::new(true));
+		let requested = desktop_repaint.clone();
+		creator.egui_ctx.set_repaint_observer(move |info| {
+			if info.delay.is_zero() {
+				requested.store(true, Ordering::Relaxed);
+			}
+		});
 		let hand = app.hand.clone();
 		let graphics = creator.wgpu_render_state.clone();
 		if graphics.is_none() {
@@ -35,6 +42,11 @@ impl Desktop {
 				while running.load(Ordering::Relaxed) {
 					{
 						let mut app = app.lock().unwrap();
+						if desktop_repaint.swap(false, Ordering::Relaxed)
+							&& let Some(renderer) = &app.panel_renderer
+						{
+							renderer.context.request_repaint();
+						}
 						if app.hand.panel().visible() {
 							app.poll();
 						}
@@ -98,8 +110,13 @@ pub(super) fn run_panel_only() -> anyhow::Result<()> {
 	app.hand.panel().set_repaint_callback(move || wake.unpark());
 	// Jarvis's repaints (answers, actions) wake this loop as panel events do.
 	let jarvis_wake = std::thread::current();
+	let jarvis_repaint = Arc::new(AtomicBool::new(true));
+	let requested = jarvis_repaint.clone();
 	let jarvis_context = egui::Context::default();
-	jarvis_context.set_request_repaint_callback(move |_| jarvis_wake.unpark());
+	jarvis_context.set_request_repaint_callback(move |_| {
+		requested.store(true, Ordering::Relaxed);
+		jarvis_wake.unpark();
+	});
 	app.attach_jarvis(&jarvis_context);
 	let runtime = tokio::runtime::Builder::new_current_thread().build()?;
 	let mut graphics = None;
@@ -117,6 +134,11 @@ pub(super) fn run_panel_only() -> anyhow::Result<()> {
 	};
 	while !app.quit_requested && !app.hand.quit_requested() {
 		app.poll();
+		if jarvis_repaint.swap(false, Ordering::Relaxed)
+			&& let Some(renderer) = &app.panel_renderer
+		{
+			renderer.context.request_repaint();
+		}
 		if app.hand.panel().visible() && graphics.is_none() {
 			let instance =
 				wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -243,6 +265,42 @@ pub(super) struct Renderer {
 	input: ControllerInput,
 	started: Instant,
 	shown: bool,
+	repaint: Arc<Mutex<Option<Instant>>>,
+	poll_at: Instant,
+	painted: Option<Painted>,
+}
+
+struct Painted {
+	shapes: Vec<egui::epaint::ClippedShape>,
+	pixels_per_point: f32,
+}
+
+fn request_repaint(deadline: &Mutex<Option<Instant>>, now: Instant, delay: Duration) {
+	if let Some(at) = now.checked_add(delay) {
+		let mut deadline = deadline.lock().unwrap();
+		*deadline = Some(deadline.map_or(at, |previous| previous.min(at)));
+	}
+}
+
+fn consume_repaint(deadline: &Mutex<Option<Instant>>, now: Instant) {
+	let mut deadline = deadline.lock().unwrap();
+	if deadline.is_some_and(|at| at <= now) {
+		*deadline = None;
+	}
+}
+
+fn paint_changed(previous: &mut Option<Painted>, output: &egui::FullOutput) -> bool {
+	if output.textures_delta.is_empty()
+		&& previous.as_ref().is_some_and(|last| {
+			last.pixels_per_point == output.pixels_per_point && last.shapes == output.shapes
+		}) {
+		return false;
+	}
+	*previous = Some(Painted {
+		shapes: output.shapes.clone(),
+		pixels_per_point: output.pixels_per_point,
+	});
+	true
 }
 
 impl Renderer {
@@ -251,6 +309,14 @@ impl Renderer {
 	}
 	fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
 		let context = panel_context();
+		let repaint = Arc::new(Mutex::new(Some(Instant::now())));
+		let (requested, wake) = (repaint.clone(), std::thread::current());
+		context.set_request_repaint_callback(move |info| {
+			request_repaint(&requested, Instant::now(), info.delay);
+			if info.delay.is_zero() {
+				wake.unpark();
+			}
+		});
 		let texture = device.create_texture(&wgpu::TextureDescriptor {
 			label: Some("poibox dashboard"),
 			size: wgpu::Extent3d {
@@ -284,6 +350,9 @@ impl Renderer {
 			input: Default::default(),
 			started: Instant::now(),
 			shown: false,
+			repaint,
+			poll_at: Instant::now(),
+			painted: None,
 		}
 	}
 
@@ -305,6 +374,8 @@ impl Renderer {
 		}
 		output.textures_delta.clear();
 		self.shown = false;
+		self.painted = None;
+		request_repaint(&self.repaint, Instant::now(), Duration::ZERO);
 	}
 
 	fn input(&mut self) -> egui::RawInput {
@@ -434,6 +505,7 @@ pub(super) fn update(
 		.take()
 		.unwrap_or_else(|| Renderer::new(device.clone(), queue.clone()));
 	let result = (|| {
+		let first_frame = !renderer.shown;
 		renderer.shown = true;
 		if let Some(pixels) = renderer.pixels()? {
 			panel.submit_rgba(WIDTH, HEIGHT, pixels)?;
@@ -441,9 +513,22 @@ pub(super) fn update(
 		for event in panel.take_events() {
 			renderer.input.push(event);
 		}
-		if renderer.pending.is_some() || !panel.take_frame_request() {
+		let now = Instant::now();
+		let requested = renderer.repaint.lock().unwrap().is_some_and(|at| at <= now);
+		let due = first_frame
+			|| !renderer.input.events.is_empty()
+			|| requested
+			|| now >= renderer.poll_at;
+		if renderer.pending.is_some() || !due || !panel.take_frame_request() {
 			return Ok(());
 		}
+		consume_repaint(&renderer.repaint, now);
+		renderer.poll_at = now
+			+ if app.running() || app.installer.busy() {
+				Duration::from_millis(100)
+			} else {
+				Duration::from_secs(1)
+			};
 		let input = renderer.input();
 		let context = renderer.context.clone();
 		let mut output = context.run_ui(input, |ui| app.render(ui));
@@ -453,11 +538,124 @@ pub(super) fn update(
 			}
 		}
 		// shortcut: portable CPU readback; use native texture sharing if dashboard profiling warrants it.
-		renderer.paint(output);
+		if paint_changed(&mut renderer.painted, &output) {
+			renderer.paint(output);
+		}
 		Ok(())
 	})();
 	app.panel_renderer = Some(renderer);
 	result
+}
+
+#[test]
+#[ignore = "needs a headless WGPU adapter; no SteamVR or application state"]
+fn static_dashboard_skips_gpu_readback_and_changed_text_repaints() {
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.build()
+		.unwrap();
+	let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+	let adapter = runtime
+		.block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+			force_fallback_adapter: false,
+			..Default::default()
+		}))
+		.unwrap();
+	let (device, queue) = runtime
+		.block_on(adapter.request_device(&Default::default()))
+		.unwrap();
+	let mut renderer = Renderer::new(device, queue);
+	let mut painted = Vec::new();
+	let mut last_pixels = Vec::new();
+	for index in 0..7 {
+		let context = renderer.context.clone();
+		let input = renderer.input();
+		let mut output = context.run_ui(input, |ui| {
+			ui.label(if index < 6 {
+				"Static dashboard"
+			} else {
+				"Changed dashboard"
+			});
+		});
+		let changed = paint_changed(&mut renderer.painted, &output);
+		painted.push(changed);
+		if changed {
+			renderer.paint(output);
+			renderer
+				.device
+				.poll(wgpu::PollType::Wait {
+					submission_index: None,
+					timeout: Some(Duration::from_secs(10)),
+				})
+				.unwrap();
+			let pixels = renderer.pixels().unwrap().unwrap();
+			assert_eq!(pixels.len(), WIDTH as usize * HEIGHT as usize * 4);
+			assert!(
+				pixels
+					.as_chunks::<4>()
+					.0
+					.iter()
+					.any(|p| p[0] > 0 || p[1] > 0 || p[2] > 0)
+			);
+			if index == 6 {
+				assert_ne!(pixels, last_pixels);
+			}
+			last_pixels = pixels;
+		} else {
+			output.textures_delta.clear();
+		}
+	}
+	assert!(painted[0]);
+	assert!(
+		painted[3..6].iter().all(|changed| !changed),
+		"static frames repainted: {painted:?}"
+	);
+	assert!(painted[6]);
+}
+
+#[test]
+fn repaint_deadlines_coalesce_without_ignoring_delayed_or_immediate_requests() {
+	let now = Instant::now();
+	let deadline = Mutex::new(None);
+	request_repaint(&deadline, now, Duration::from_millis(500));
+	request_repaint(&deadline, now, Duration::from_secs(1));
+	assert_eq!(
+		*deadline.lock().unwrap(),
+		Some(now + Duration::from_millis(500))
+	);
+	consume_repaint(&deadline, now);
+	assert_eq!(
+		*deadline.lock().unwrap(),
+		Some(now + Duration::from_millis(500))
+	);
+	consume_repaint(&deadline, now + Duration::from_millis(500));
+	assert!(deadline.lock().unwrap().is_none());
+	request_repaint(&deadline, now, Duration::ZERO);
+	assert_eq!(*deadline.lock().unwrap(), Some(now));
+	request_repaint(&deadline, now, Duration::MAX);
+	assert_eq!(*deadline.lock().unwrap(), Some(now));
+}
+
+#[test]
+fn unchanged_shapes_skip_readback_but_textures_and_scale_always_repaint() {
+	let mut previous = None;
+	let mut output = egui::FullOutput::default();
+	assert!(paint_changed(&mut previous, &output));
+	assert!(!paint_changed(&mut previous, &output));
+	output.shapes.push(egui::epaint::ClippedShape {
+		transform_after_tessellation: Default::default(),
+		clip_rect: egui::Rect::EVERYTHING,
+		shape: egui::Shape::circle_filled(egui::Pos2::ZERO, 4., egui::Color32::WHITE),
+	});
+	assert!(paint_changed(&mut previous, &output));
+	assert!(!paint_changed(&mut previous, &output));
+	output.pixels_per_point = 2.;
+	assert!(paint_changed(&mut previous, &output));
+	output
+		.textures_delta
+		.free
+		.insert(egui::TextureId::Managed(10));
+	assert!(paint_changed(&mut previous, &output));
+	output.textures_delta.clear();
 }
 
 #[test]
