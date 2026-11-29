@@ -1,7 +1,7 @@
 // Release builds are GUI apps, so Windows opens no console window; debug builds keep it for logs.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ mod inference;
 mod poi;
 mod preview;
 mod scheduling;
+mod session;
 mod spoken;
 mod theme;
 mod ui;
@@ -85,7 +86,7 @@ struct App {
 	/// Chatbox text following synthesized speech, kept across utterances.
 	spoken: Arc<Mutex<spoken::Spoken>>,
 	/// Finished utterances whose first sentence is not in the chatbox yet; keeps typing shown.
-	awaiting_text: Arc<AtomicUsize>,
+	session: Arc<session::Session>,
 	font: Arc<Mutex<Font>>,
 	poi_folder: Arc<Mutex<String>>,
 	/// The Jarvis tab: the chat, its actions and Jarvis's own settings. Made with
@@ -151,7 +152,7 @@ impl Default for App {
 			chatbox_per_sentence: Arc::new(AtomicBool::new(config.chatbox_per_sentence)),
 			chatbox_join: Arc::new(AtomicU32::new(config.chatbox_join_seconds.to_bits())),
 			spoken: Arc::default(),
-			awaiting_text: Arc::default(),
+			session: Arc::default(),
 			font: Arc::new(Mutex::new(config.font)),
 			poi_folder: Arc::new(Mutex::new(config.poi_sound_folder.clone())),
 			jarvis_panel: None,
@@ -324,14 +325,21 @@ impl App {
 							l.set_input_gain(self.config.input_gain_db);
 							self.listener = Some(l);
 						}
-						Ok(Err(e)) => self.error = e,
-						Err(_) => self.error = "Unable to initialize speech recognition.".into(),
+						Ok(Err(e)) => {
+							self.stop();
+							self.error = e;
+						}
+						Err(_) => {
+							self.stop();
+							self.error = "Unable to initialize speech recognition.".into();
+						}
 					}
 				}
 			}
 		}
 		if let Some(e) = self.listener.as_ref().and_then(poibox_stt::Listener::error) {
-			(self.listener, self.error) = (None, e);
+			self.stop();
+			self.error = e;
 		}
 		if let Some(listener) = &self.listener {
 			let now = Instant::now();
@@ -349,6 +357,14 @@ impl App {
 		}
 	}
 
+	fn stop(&mut self) {
+		self.session.cancel();
+		self.chatbox.cancel_delayed();
+		(self.listener, self.starting) = (None, None);
+		*self.speaker.lock().unwrap() = None;
+		self.chatbox.set_typing(false);
+	}
+
 	fn start(&mut self, ctx: &egui::Context) {
 		if self.gpu_restart_needed() {
 			self.error = "Restart poibox to apply the selected GPU adapter or batch size.".into();
@@ -359,7 +375,13 @@ impl App {
 		}
 		let (chatbox, send_chatbox) = (self.chatbox.clone(), self.send_chatbox.clone());
 		let (typing_chatbox, typing_enabled) = (chatbox.clone(), send_chatbox.clone());
-		let awaiting_text = self.awaiting_text.clone();
+		self.stop();
+		self.session = Arc::default();
+		self.speaker = Arc::default();
+		self.spoken = Arc::default();
+		let session = self.session.clone();
+		let typing_session = session.clone();
+		let awaiting_text = session.awaiting.clone();
 		let typing_awaiting = awaiting_text.clone();
 		let hearing = Arc::new(AtomicBool::new(false));
 		let typing_hearing = hearing.clone();
@@ -458,6 +480,9 @@ impl App {
 					move || !hand_to_talk.load(Ordering::Relaxed) || hand.near(),
 					move || !interim_enabled.load(Ordering::Relaxed),
 					move |mut text, is_final| {
+						if !session.active() {
+							return;
+						}
 						if wait_for_sentence.load(Ordering::Relaxed) && !is_final {
 							return;
 						}
@@ -482,8 +507,12 @@ impl App {
 								let (awaiting_text, hearing) =
 									(awaiting_text.clone(), hearing.clone());
 								awaiting_text.fetch_add(1, Ordering::Relaxed);
+								let session = session.clone();
 								let mut continues = false;
 								Box::new(move |sentence: &str, delay, length| {
+									if !session.active() {
+										return;
+									}
 									let join = f32::from_bits(chatbox_join.load(Ordering::Relaxed));
 									// Hand-edited configs may hold inf/NaN, which Duration rejects with a panic.
 									let join = if join.is_finite() {
@@ -507,9 +536,13 @@ impl App {
 									let (awaiting_text, hearing) =
 										(awaiting_text.clone(), hearing.clone());
 									let first = !continues_before;
+									let session = session.clone();
 									chatbox.set_after(
 										delay,
 										Box::new(move || {
+											if !session.active() {
+												return None;
+											}
 											// The text typing announced is visible now.
 											if first
 												&& awaiting_text.fetch_sub(1, Ordering::Relaxed)
@@ -548,6 +581,7 @@ impl App {
 								jarvis_font.clone(),
 								ctx.clone(),
 							);
+							let session = session.clone();
 							let queued = Arc::new(AtomicBool::new(false));
 							let queue = {
 								let speaker = speaker.clone();
@@ -561,8 +595,12 @@ impl App {
 									heard.clone(),
 									ctx.clone(),
 								);
+								let session = session.clone();
 								let prefix = Mutex::new(String::new());
 								Arc::new(move |sentence: &str| {
+									if !session.active() {
+										return;
+									}
 									let Some(speaker) = &speaker else {
 										return;
 									};
@@ -582,22 +620,25 @@ impl App {
 												font.clone(),
 												spoken.clone(),
 											);
+											let session = session.clone();
 											let mut message = Some(message);
 											Box::new(move |_: &str, delay, _| {
+												if !session.active() {
+													return;
+												}
 												if let Some(message) = message.take() {
 													*spoken.lock().unwrap() =
 														spoken::Spoken::default();
 													let (send, font) = (send.clone(), font.clone());
+													let session = session.clone();
 													chatbox.set_after(
 														delay,
 														Box::new(move || {
-															send.load(Ordering::Relaxed).then(
-																|| {
-																	font.lock()
-																		.unwrap()
-																		.apply(&message)
-																},
-															)
+															(session.active()
+																&& send.load(Ordering::Relaxed))
+															.then(|| {
+																font.lock().unwrap().apply(&message)
+															})
 														}),
 													);
 												}
@@ -613,6 +654,9 @@ impl App {
 								question,
 								Box::new(move |sentence| streaming(sentence)),
 								Box::new(move |answer| {
+									if !session.active() {
+										return;
+									}
 									match answer {
 										Ok(answer) => {
 											if !queued.load(Ordering::Relaxed) {
@@ -641,6 +685,9 @@ impl App {
 						ctx.request_repaint();
 					},
 					move |next| {
+						if !typing_session.active() {
+							return;
+						}
 						// Typing from hearing speech until its text appears in the chatbox.
 						typing_hearing.store(next.is_speech(), Ordering::Relaxed);
 						if next.is_speech() {
@@ -697,10 +744,6 @@ impl App {
 		self.send_chatbox.store(self.config.chatbox, relaxed);
 		if !self.config.chatbox || !self.running() {
 			self.chatbox.set_typing(false);
-		}
-		if !self.running() {
-			// Utterances dropped with the voice never show text; nothing is awaited.
-			self.awaiting_text.store(0, Ordering::Relaxed);
 		}
 		self.wait_for_sentence
 			.store(self.config.wait_for_sentence, relaxed);
@@ -778,6 +821,7 @@ fn pick<'a>(devices: &'a [String], saved: &str) -> &'a str {
 impl Drop for App {
 	/// Catches a change made in the last frame, such as closing mid-drag.
 	fn drop(&mut self) {
+		self.session.cancel();
 		self.hand.stop();
 		if self.config != self.saved {
 			self.config.save();

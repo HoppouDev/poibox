@@ -21,7 +21,8 @@ Rate-limited sender for the VRChat chatbox over OSC.
 - If no VRChat client is found yet, the text is retried up to 5 times.
 - `set_after(delay, make)` queues a closure on a third task that sleeps until
   each due time in order, then publishes `make()`'s text (`None` sends nothing).
-  It replaces one OS thread per delayed chatbox update.
+  `cancel_delayed()` drops pending closures and interrupts the current delay
+  on Stop, so old work cannot hold up captions from a later listening run.
 - `query(path)` and `send(address, Value)` (async, any runtime) go through a
   request channel to a fourth task on the OSC runtime. `query` reads VRChat's
   OSCQuery node (`get_parameter_from_addr`) and lists endpoints as

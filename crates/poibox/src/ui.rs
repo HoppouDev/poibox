@@ -522,7 +522,7 @@ impl App {
 		}
 		if response.clicked() {
 			match state {
-				State::Starting | State::Listening => (self.listener, self.starting) = (None, None),
+				State::Starting | State::Listening => self.stop(),
 				State::Setup(_, _, page) => self.navigate(page),
 				State::Start => {
 					self.installer.refresh(&self.paths);

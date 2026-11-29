@@ -46,6 +46,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   previous audio ends plus `chatbox_join_seconds` (default 3 s); otherwise it
   starts over. A sentence that would overflow 144 units starts a new page; the
   OSC pager scrolls one long sentence. Rate limiting can merge short sentences.
+- Each listening run owns cancellation and pending-caption state. Stop cancels
+  STT, Jarvis and delayed caption callbacks, clears delayed OSC work, and never
+  resets a counter still captured by an earlier run.
 - `speech_model` defaults to Fourier and saves `fourier` or `parakeet_ultra`.
   Recording and Downloads share its selector, locked while starting, listening
   or installing. `sync()` updates `Paths::speech_model` and recreates the

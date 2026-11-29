@@ -1,6 +1,6 @@
 //! Rate-limited VRChat chatbox output, discovered through OSCQuery.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,7 +24,7 @@ pub const MIN_INTERVAL: Duration = Duration::from_millis(1500);
 pub struct Chatbox {
 	tx: Arc<watch::Sender<String>>,
 	typing: watch::Sender<bool>,
-	delayed: mpsc::UnboundedSender<(Instant, Delayed)>,
+	delayed: mpsc::UnboundedSender<Option<(Instant, Delayed)>>,
 	requests: mpsc::UnboundedSender<Request>,
 }
 
@@ -93,7 +93,12 @@ impl Chatbox {
 
 	/// Sets the text `make` returns once `delay` has passed, in the order queued.
 	pub fn set_after(&self, delay: Duration, make: Delayed) {
-		let _ = self.delayed.send((Instant::now() + delay, make));
+		let _ = self.delayed.send(Some((Instant::now() + delay, make)));
+	}
+
+	/// Drops pending caption updates immediately when a listening session ends.
+	pub fn cancel_delayed(&self) {
+		let _ = self.delayed.send(None);
 	}
 
 	/// Shows or hides VRChat's typing indicator; only changes are sent.
@@ -131,7 +136,7 @@ fn publish(tx: &watch::Sender<String>, text: String) {
 async fn run(
 	rx: watch::Receiver<String>,
 	typing: watch::Receiver<bool>,
-	delayed: mpsc::UnboundedReceiver<(Instant, Delayed)>,
+	delayed: mpsc::UnboundedReceiver<Option<(Instant, Delayed)>>,
 	requests: mpsc::UnboundedReceiver<Request>,
 	text: Arc<watch::Sender<String>>,
 ) {
@@ -399,13 +404,30 @@ fn coerces_values_to_the_declared_parameter_type() {
 
 /// Ends when the `Chatbox` is dropped.
 async fn send_delayed(
-	mut rx: mpsc::UnboundedReceiver<(Instant, Delayed)>,
+	mut rx: mpsc::UnboundedReceiver<Option<(Instant, Delayed)>>,
 	tx: &watch::Sender<String>,
 ) {
-	while let Some((at, make)) = rx.recv().await {
-		tokio::time::sleep_until(at.into()).await;
-		if let Some(text) = make() {
-			publish(tx, text);
+	let mut pending: VecDeque<(Instant, Delayed)> = VecDeque::new();
+	let mut open = true;
+	while open || !pending.is_empty() {
+		tokio::select! {
+			update = rx.recv(), if open => match update {
+				Some(Some(update)) => pending.push_back(update),
+				Some(None) => pending.clear(),
+				None => open = false,
+			},
+			() = async {
+				if let Some((at, _)) = pending.front() {
+					tokio::time::sleep_until((*at).into()).await;
+				} else {
+					std::future::pending::<()>().await;
+				}
+			} => {
+				if let Some((_, make)) = pending.pop_front()
+					&& let Some(text) = make() {
+					publish(tx, text);
+				}
+			}
 		}
 	}
 }
@@ -413,17 +435,17 @@ async fn send_delayed(
 #[test]
 fn a_reply_queued_with_playback_follows_pending_user_text() {
 	let (tx, text) = watch::channel(String::new());
-	let (delayed, rx) = mpsc::unbounded_channel::<(Instant, Delayed)>();
+	let (delayed, rx) = mpsc::unbounded_channel::<Option<(Instant, Delayed)>>();
 	let now = Instant::now();
 	// The earlier speech is still waiting when the answer becomes available.
 	delayed
-		.send((
+		.send(Some((
 			now + Duration::from_millis(10),
 			Box::new(|| Some("My earlier question.".into())),
-		))
+		)))
 		.unwrap();
 	delayed
-		.send((now, Box::new(|| Some("Jarvis: The answer.".into()))))
+		.send(Some((now, Box::new(|| Some("Jarvis: The answer.".into())))))
 		.unwrap();
 	drop(delayed);
 	tokio::runtime::Builder::new_current_thread()
@@ -432,6 +454,36 @@ fn a_reply_queued_with_playback_follows_pending_user_text() {
 		.unwrap()
 		.block_on(send_delayed(rx, &tx));
 	assert_eq!(*text.borrow(), "Jarvis: The answer.");
+}
+
+#[test]
+fn cancelling_delays_does_not_hold_up_new_captions() {
+	let (updates, rx) = mpsc::unbounded_channel();
+	let (tx, text) = watch::channel(String::new());
+	updates
+		.send(Some((
+			Instant::now() + Duration::from_secs(60),
+			Box::new(|| -> Option<String> { panic!("cancelled caption ran") }) as Delayed,
+		)))
+		.unwrap();
+	updates.send(None).unwrap();
+	updates
+		.send(Some((
+			Instant::now(),
+			Box::new(|| Some("new".into())) as Delayed,
+		)))
+		.unwrap();
+	drop(updates);
+	tokio::runtime::Builder::new_current_thread()
+		.enable_time()
+		.build()
+		.unwrap()
+		.block_on(async {
+			tokio::time::timeout(Duration::from_secs(1), send_delayed(rx, &tx))
+				.await
+				.unwrap();
+		});
+	assert_eq!(*text.borrow(), "new");
 }
 
 /// Ends when the `Chatbox` is dropped.
