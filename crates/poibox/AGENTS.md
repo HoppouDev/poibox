@@ -119,7 +119,9 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   `Font::apply` conversion; TTS continues to receive the original text.
 - `config.rs`: `Config` saved as TOML in `dirs::config_dir()/poibox`.
   `#[serde(default)]`, so new fields need a default, not a migration. Saved
-  only when changed and no pointer button is down (slider drags).
+  only when changed and no pointer button is down (slider drags), through a
+  temp file and rename. An unparseable file is moved to
+  `config.toml.unreadable` before defaults load, so saving never overwrites it.
 - Downloads is integrated into the main window and selected on launch when
   required parts are missing. The header action stays visible on every page;
   missing models/devices/outputs lead to their settings instead of starting.

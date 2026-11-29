@@ -102,34 +102,59 @@ impl Default for Config {
 impl Config {
 	/// Loads saved settings, falling back to defaults if there are none or they don't parse.
 	pub fn load() -> Self {
-		let Some(path) = path() else {
+		path().map_or_else(Self::default, |path| Self::load_at(&path))
+	}
+
+	fn load_at(path: &Path) -> Self {
+		let Ok(text) = std::fs::read_to_string(path) else {
 			return Self::default();
 		};
-		match std::fs::read_to_string(&path) {
-			Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-				tracing::warn!("ignoring unreadable config {}: {e}", path.display());
-				Self::default()
-			}),
-			Err(_) => Self::default(),
-		}
+		toml::from_str(&text).unwrap_or_else(|e| {
+			// Kept aside, so the next save neither overwrites nor is blocked by it.
+			let kept = path.with_added_extension("unreadable");
+			match std::fs::rename(path, &kept) {
+				Ok(()) => tracing::warn!(
+					"unreadable config {} moved to {}: {e}",
+					path.display(),
+					kept.display()
+				),
+				Err(error) => {
+					tracing::warn!(
+						"ignoring unreadable config {}: {e}; {error}",
+						path.display()
+					)
+				}
+			}
+			Self::default()
+		})
 	}
 
 	pub fn save(&self) {
 		let Some(path) = path() else {
 			return tracing::warn!("no config directory; settings not saved");
 		};
-		if let Err(error) = migrate_jarvis_at(&path) {
+		self.save_at(&path);
+	}
+
+	fn save_at(&self, path: &Path) {
+		if let Err(error) = migrate_jarvis_at(path) {
 			return tracing::warn!("preserving legacy Jarvis settings: {error:#}");
 		}
-		let result = toml::to_string(self)
-			.map_err(|e| e.to_string())
-			.and_then(|text| {
-				std::fs::create_dir_all(path.parent().unwrap_or(&path))
-					.map_err(|e| e.to_string())?;
-				std::fs::write(&path, text).map_err(|e| e.to_string())
-			});
+		let result = (|| -> anyhow::Result<()> {
+			let text = toml::to_string(self)?;
+			let dir = path.parent().unwrap_or(path);
+			std::fs::create_dir_all(dir)?;
+			// Written beside and renamed, so an interrupted save never truncates settings.
+			let mut file = tempfile::Builder::new()
+				.prefix(".config-")
+				.tempfile_in(dir)?;
+			std::io::Write::write_all(&mut file, text.as_bytes())?;
+			file.as_file().sync_all()?;
+			file.persist(path)?;
+			Ok(())
+		})();
 		if let Err(e) = result {
-			tracing::warn!("failed to save config {}: {e}", path.display());
+			tracing::warn!("failed to save config {}: {e:#}", path.display());
 		}
 	}
 }
@@ -371,4 +396,30 @@ fn preserves_legacy_compute_selection() {
 			config.compute_device
 		);
 	}
+}
+
+#[test]
+fn unreadable_configs_are_kept_aside_and_saves_replace_the_file_whole() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("config.toml");
+	let saved = Config {
+		device: "Saved device".into(),
+		..Config::default()
+	};
+	saved.save_at(&path);
+	assert!(Config::load_at(&path) == saved);
+	for broken in ["hand_distance_cm = 'twenty'\n", "device = \n"] {
+		std::fs::write(&path, broken).unwrap();
+		assert!(Config::load_at(&path) == Config::default());
+		let kept = path.with_added_extension("unreadable");
+		assert_eq!(std::fs::read_to_string(&kept).unwrap(), broken);
+		saved.save_at(&path);
+		assert!(Config::load_at(&path) == saved);
+		std::fs::remove_file(kept).unwrap();
+	}
+	let names: Vec<_> = std::fs::read_dir(dir.path())
+		.unwrap()
+		.map(|entry| entry.unwrap().file_name())
+		.collect();
+	assert_eq!(names, ["config.toml"]);
 }
