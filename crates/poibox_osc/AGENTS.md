@@ -31,9 +31,13 @@ Rate-limited sender for the VRChat chatbox over OSC.
   tag first (`T`/`F`, `i`, `f`) and converts the value (`typed`), text included:
   models send "false" or "0.5" as strings; other addresses use the value as
   given. `lists_avatar_parameters` (ignored) only reads from a running VRChat.
-  OSCQuery reads time out after 5 s (the fetch is bare HTTP), and the first
-  successful service wins: stale services from earlier VRChat sessions fail fast
-  and must not hide the live one.
+  OSCQuery reads have a separate 5 s timeout per local candidate. Requests
+  race candidates during discovery and keep the first success, cancelling the
+  rest. The selection stays fixed while healthy; a failed selected query starts
+  discovery again. Stale candidates must not hide a successful response.
+  Text and typing probe
+  the root first, and parameter writes keep the client whose type query won.
+  The ignored stalled-query regression uses unadvertised loopback sockets only.
 - `set_typing(bool)` is a second latest-wins channel sending
   `/chatbox/typing [bool]` on its own task (joined with the text task), so the
   text rate limit never delays it. Like text, a state that reached no client is

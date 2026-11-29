@@ -141,7 +141,7 @@ async fn run(
 	text: Arc<watch::Sender<String>>,
 ) {
 	let osc = match VRChatOsc::new(None).await {
-		Ok(osc) => osc,
+		Ok(osc) => Arc::new(osc),
 		Err(e) => return tracing::error!("failed to start OSC: {e}"),
 	};
 	let services = Arc::new(Mutex::new(BTreeMap::new()));
@@ -164,8 +164,9 @@ async fn run(
 	})
 	.await;
 	let connection = Connection {
-		osc: &osc,
+		osc: osc.clone(),
 		services,
+		selected: Mutex::new(None),
 	};
 	// Separate tasks, so the text rate limit never delays the indicator.
 	tokio::join!(
@@ -193,9 +194,10 @@ struct Client {
 	query: SocketAddr,
 }
 
-struct Connection<'a> {
-	osc: &'a VRChatOsc,
+struct Connection {
+	osc: Arc<VRChatOsc>,
 	services: Arc<Mutex<Services>>,
+	selected: Mutex<Option<Client>>,
 }
 
 fn clients(services: &Services) -> impl Iterator<Item = Client> + '_ {
@@ -226,15 +228,61 @@ fn only_complete_client_pairs_are_selected() {
 	assert!(!local_address("192.0.2.1".parse().unwrap()));
 }
 
-impl Connection<'_> {
-	fn client(&self) -> Result<Client, String> {
-		clients(&self.services.lock().unwrap())
-			.next()
-			.ok_or_else(|| "Local VRChat was not found".to_owned())
+impl Connection {
+	async fn select(&self) -> Result<(Client, OscNode), String> {
+		let selected = *self.selected.lock().unwrap();
+		if let Some(client) = selected {
+			if let Ok(node) = fetch_from(&self.osc, client, "/").await {
+				return Ok((client, node));
+			}
+			let mut current = self.selected.lock().unwrap();
+			if *current == selected {
+				*current = None;
+			}
+		}
+		let candidates: Vec<_> = clients(&self.services.lock().unwrap()).collect();
+		let mut requests = tokio::task::JoinSet::new();
+		for client in candidates {
+			let osc = self.osc.clone();
+			requests.spawn(async move {
+				fetch_from(&osc, client, "/")
+					.await
+					.map(|node| (client, node))
+			});
+		}
+		let mut error = "Local VRChat was not found".to_owned();
+		while let Some(result) = requests.join_next().await {
+			match result {
+				Ok(Ok((client, node))) => {
+					// Concurrent text/typing/query tasks keep the first healthy selection.
+					let chosen = *self.selected.lock().unwrap().get_or_insert(client);
+					if chosen == client {
+						return Ok((client, node));
+					}
+					if let Ok(node) = fetch_from(&self.osc, chosen, "/").await {
+						return Ok((chosen, node));
+					}
+					*self.selected.lock().unwrap() = Some(client);
+					return Ok((client, node));
+				}
+				Ok(Err(failed)) => error = failed,
+				Err(failed) => error = failed.to_string(),
+			}
+		}
+		Err(error)
+	}
+	async fn query(&self, path: &str) -> Result<(Client, OscNode), String> {
+		let (client, root) = self.select().await?;
+		let node = if path == "/" {
+			root
+		} else {
+			fetch_from(&self.osc, client, path).await?
+		};
+		Ok((client, node))
 	}
 
 	async fn send(&self, packet: OscPacket) -> Result<usize, String> {
-		let Ok(client) = self.client() else {
+		let Ok((client, _)) = self.select().await else {
 			return Ok(0);
 		};
 		self.osc
@@ -244,11 +292,139 @@ impl Connection<'_> {
 			.map_err(|error| error.to_string())
 	}
 }
+#[test]
+#[ignore = "binds private loopback sockets; never advertises mDNS services"]
+fn a_stalled_query_cannot_hide_a_live_client_or_receive_its_writes() {
+	use std::io::{Read, Write};
+	use std::net::{TcpListener, UdpSocket};
+
+	let stalled = TcpListener::bind("127.0.0.1:0").unwrap();
+	let healthy = TcpListener::bind("127.0.0.1:0").unwrap();
+	let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+	let dead_addr = dead.local_addr().unwrap();
+	drop(dead);
+	let selected_osc = UdpSocket::bind("127.0.0.1:0").unwrap();
+	let other_osc = UdpSocket::bind("127.0.0.1:0").unwrap();
+	selected_osc
+		.set_read_timeout(Some(Duration::from_secs(1)))
+		.unwrap();
+	other_osc
+		.set_read_timeout(Some(Duration::from_millis(50)))
+		.unwrap();
+	let healthy_addr = healthy.local_addr().unwrap();
+	let server = std::thread::spawn(move || {
+		for _ in 0..4 {
+			let (mut stream, _) = healthy.accept().unwrap();
+			stream
+				.set_read_timeout(Some(Duration::from_secs(2)))
+				.unwrap();
+			let mut request = Vec::new();
+			while !request.ends_with(b"\r\n\r\n") {
+				let mut byte = [0];
+				stream.read_exact(&mut byte).unwrap();
+				request.push(byte[0]);
+			}
+			let body = r#"{"FULL_PATH":"/avatar/parameters/Test","TYPE":"f"}"#;
+			write!(
+				stream,
+				"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+				body.len()
+			)
+			.unwrap();
+		}
+	});
+	tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.unwrap()
+		.block_on(async {
+			let osc = Arc::new(
+				VRChatOsc::new(Some("127.0.0.1".parse().unwrap()))
+					.await
+					.unwrap(),
+			);
+			let services = [
+				(
+					"a-stalled",
+					stalled.local_addr().unwrap(),
+					other_osc.local_addr().unwrap(),
+				),
+				("b-dead", dead_addr, other_osc.local_addr().unwrap()),
+				("c-live", healthy_addr, selected_osc.local_addr().unwrap()),
+			]
+			.into_iter()
+			.map(|(name, query, output)| {
+				(
+					(name.to_owned(), query.ip()),
+					[Some(output.port()), Some(query.port())],
+				)
+			})
+			.collect();
+			let connection = Connection {
+				osc: osc.clone(),
+				services: Arc::new(Mutex::new(services)),
+				selected: Mutex::new(None),
+			};
+			let (selected, _) = tokio::time::timeout(Duration::from_secs(1), connection.select())
+				.await
+				.unwrap()
+				.unwrap();
+			assert_eq!(selected.query, healthy_addr);
+			tokio::time::timeout(
+				Duration::from_secs(1),
+				send_value(
+					&connection,
+					"/avatar/parameters/Test",
+					Value::Text("0.5".into()),
+				),
+			)
+			.await
+			.unwrap()
+			.unwrap();
+			connection
+				.send(OscPacket::Message(OscMessage {
+					addr: "/chatbox/typing".into(),
+					args: vec![OscType::Bool(true)],
+				}))
+				.await
+				.unwrap();
+			let mut bytes = [0; 1024];
+			let count = selected_osc.recv(&mut bytes).unwrap();
+			let (_, packet) = vrchat_osc::rosc::decoder::decode_udp(&bytes[..count]).unwrap();
+			assert_eq!(
+				packet,
+				OscPacket::Message(OscMessage {
+					addr: "/avatar/parameters/Test".into(),
+					args: vec![OscType::Float(0.5)]
+				})
+			);
+			assert!(selected_osc.recv(&mut bytes).is_ok());
+			assert!(other_osc.recv(&mut bytes).is_err());
+			let error = tokio::time::timeout(
+				Duration::from_secs(6),
+				fetch_from(
+					&osc,
+					Client {
+						osc: other_osc.local_addr().unwrap(),
+						query: stalled.local_addr().unwrap(),
+					},
+					"/",
+				),
+			)
+			.await
+			.unwrap()
+			.unwrap_err();
+			assert!(error.contains("in time"));
+			osc.shutdown().await;
+		});
+	server.join().unwrap();
+}
+
 /// Endpoint lines returned by one query, so a large avatar stays readable.
 const MAX_ENDPOINTS: usize = 200;
 
 /// Ends when the `Chatbox` is dropped.
-async fn handle_requests(osc: &Connection<'_>, mut rx: mpsc::UnboundedReceiver<Request>) {
+async fn handle_requests(osc: &Connection, mut rx: mpsc::UnboundedReceiver<Request>) {
 	while let Some(request) = rx.recv().await {
 		match request {
 			Request::Query(path, reply) => {
@@ -274,15 +450,14 @@ async fn handle_requests(osc: &Connection<'_>, mut rx: mpsc::UnboundedReceiver<R
 	}
 }
 
-async fn fetch_node(osc: &Connection<'_>, path: &str) -> Result<OscNode, String> {
-	let client = osc.client()?;
-	fetch_from(osc, client, path).await
+async fn fetch_node(osc: &Connection, path: &str) -> Result<OscNode, String> {
+	osc.query(path).await.map(|(_, node)| node)
 }
 
-async fn fetch_from(osc: &Connection<'_>, client: Client, path: &str) -> Result<OscNode, String> {
+async fn fetch_from(osc: &VRChatOsc, client: Client, path: &str) -> Result<OscNode, String> {
 	tokio::time::timeout(
 		Duration::from_secs(5),
-		osc.osc.get_parameter_from_addr(path, client.query),
+		osc.get_parameter_from_addr(path, client.query),
 	)
 	.await
 	.map_err(|_| "VRChat did not answer over OSCQuery in time".to_owned())?
@@ -316,13 +491,13 @@ fn endpoints(node: &OscNode, lines: &mut Vec<String>) {
 	}
 }
 
-async fn send_value(osc: &Connection<'_>, address: &str, value: Value) -> Result<(), String> {
+async fn send_value(osc: &Connection, address: &str, value: Value) -> Result<(), String> {
 	if !address.starts_with('/') {
 		return Err("OSC addresses start with /".to_owned());
 	}
-	let client = osc.client()?;
-	let declared = if address.starts_with("/avatar/parameters/") {
-		let node = fetch_from(osc, client, address).await?;
+	let avatar = address.starts_with("/avatar/parameters/");
+	let (client, node) = osc.query(if avatar { address } else { "/" }).await?;
+	let declared = if avatar {
 		node.osc_type
 			.as_ref()
 			.and_then(|t| serde_json::to_value(t).ok())
@@ -487,7 +662,7 @@ fn cancelling_delays_does_not_hold_up_new_captions() {
 }
 
 /// Ends when the `Chatbox` is dropped.
-async fn send_typing(osc: &Connection<'_>, mut rx: watch::Receiver<bool>) {
+async fn send_typing(osc: &Connection, mut rx: watch::Receiver<bool>) {
 	// Like text, an indicator that reached no client yet is retried briefly.
 	let mut retries = 0;
 	while rx.changed().await.is_ok() {
@@ -512,7 +687,7 @@ fn reading_time(page: &str) -> Duration {
 	MIN_INTERVAL.max(Duration::from_millis(60) * page.encode_utf16().count() as u32)
 }
 
-async fn send_text(osc: &Connection<'_>, mut rx: watch::Receiver<String>) {
+async fn send_text(osc: &Connection, mut rx: watch::Receiver<String>) {
 	// Resends of text that reached no client, so a sentence spoken before
 	// discovery finishes isn't lost, without stale text appearing much later.
 	let mut retries = 0;
