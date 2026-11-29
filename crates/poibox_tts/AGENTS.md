@@ -40,6 +40,10 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   the old model before loading another; the selected preset is reapplied on
   reuse. Playback drop cancels synthesis/queued work and wakes the worker even
   if Speaker clones survive, returning the exclusive model lease for restart.
+- Terminal output errors mark that device failed and release its queued PCM;
+  enqueueing checks the flag under the queue lock. Failed monitors are skipped,
+  primary failure cancels generation, and healthy monitors share backlog pacing.
+  Xruns and automatic route changes leave the stream usable.
 - `monitor` optionally opens a second output. One model generates each sentence
   once; independent resamplers and queues feed both devices at their own rates.
 - Kokoro runs one sentence per batch. `Voice::generate`'s callback resamples

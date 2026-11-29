@@ -139,15 +139,16 @@ impl Playback {
 				LinearResampler::create(voice.tts.sample_rate(), config.sample_rate as i32)
 					.context("failed to create resampler")?;
 			let queue = Arc::new(Mutex::new(VecDeque::new()));
+			let failed = Arc::new(AtomicBool::new(false));
 			let stream = match supported.sample_format() {
-				SampleFormat::F32 => build::<f32>(&device, &config, queue.clone())?,
-				SampleFormat::I16 => build::<i16>(&device, &config, queue.clone())?,
-				SampleFormat::U16 => build::<u16>(&device, &config, queue.clone())?,
+				SampleFormat::F32 => build::<f32>(&device, &config, queue.clone(), failed.clone())?,
+				SampleFormat::I16 => build::<i16>(&device, &config, queue.clone(), failed.clone())?,
+				SampleFormat::U16 => build::<u16>(&device, &config, queue.clone(), failed.clone())?,
 				other => return Err(anyhow!("unsupported sample format {other}")),
 			};
 			stream.play()?;
 			streams.push(stream);
-			outputs.push((resampler, queue, config.sample_rate));
+			outputs.push((resampler, queue, config.sample_rate, failed));
 		}
 
 		let (tx, rx) = mpsc::channel::<Utterance>();
@@ -159,7 +160,7 @@ impl Playback {
 			// The Kokoro callback must be 'static; it runs on this thread during generation.
 			let outputs = std::rc::Rc::new(outputs);
 			for utterance in rx {
-				if !active.load(Ordering::Relaxed) {
+				if !active.load(Ordering::Relaxed) || !primary_alive(&outputs) {
 					break;
 				}
 				let Utterance {
@@ -187,16 +188,20 @@ impl Playback {
 								break;
 							}
 							let delay = buffered(&outputs);
-							for (_, queue, output_rate) in outputs.iter() {
+							for (_, queue, output_rate, failed) in outputs.iter() {
+								if failed.load(Ordering::Relaxed) {
+									continue;
+								}
 								let Some(resampler) =
 									LinearResampler::create(rate as i32, *output_rate as i32)
 								else {
 									continue;
 								};
-								queue
-									.lock()
-									.unwrap()
-									.extend(resampler.resample(&samples, true));
+								let samples = resampler.resample(&samples, true);
+								let mut queue = queue.lock().unwrap();
+								if !failed.load(Ordering::Relaxed) {
+									queue.extend(samples);
+								}
 							}
 							tracing::info!(utterance = id, path = %path.display(), "sound queued for playback");
 							if let Some(notify) = on_sentence.as_mut() {
@@ -222,7 +227,7 @@ impl Playback {
 					"speech synthesis started"
 				);
 				on_stage(Some("Synthesizing speech"));
-				let outputs = outputs.clone();
+				let generating_outputs = outputs.clone();
 				let mut first = true;
 				// Shared with the chunk callback, which must be 'static.
 				let notify = std::rc::Rc::new(std::cell::RefCell::new(on_sentence.take()));
@@ -232,31 +237,26 @@ impl Playback {
 				let kokoro_rate = voice.tts.sample_rate() as f64;
 				let generating = active.clone();
 				voice.generate(&text, move |chunk, sentence| {
-					// Generation runs ahead of playback; keep at most MAX_AHEAD queued while
-					// the streams (the queue's other owners) are alive.
-					while buffered(&outputs) > MAX_AHEAD
-						&& generating.load(Ordering::Relaxed)
-						&& outputs
-							.first()
-							.is_some_and(|(_, queue, _)| Arc::strong_count(queue) > 1)
-					{
-						std::thread::sleep(std::time::Duration::from_millis(50));
-					}
-					if !generating.load(Ordering::Relaxed)
-						|| outputs
-							.first()
-							.is_none_or(|(_, queue, _)| Arc::strong_count(queue) <= 1)
-					{
+					let outputs = generating_outputs.as_slice();
+					if !wait_for_room(outputs, &generating) {
 						return false;
 					}
-					let delay = buffered(&outputs);
+					let delay = buffered(outputs);
 					let length =
 						std::time::Duration::from_secs_f64(chunk.len() as f64 / kokoro_rate);
-					for (output_index, (resampler, queue, rate)) in outputs.iter().enumerate() {
+					for (output_index, (resampler, queue, rate, failed)) in
+						outputs.iter().enumerate()
+					{
+						if failed.load(Ordering::Relaxed) {
+							continue;
+						}
 						let resampling = Instant::now();
 						let samples = resampler.resample(chunk, true);
 						let resample_ms = resampling.elapsed().as_secs_f64() * 1000.;
 						let mut output = queue.lock().unwrap();
+						if failed.load(Ordering::Relaxed) {
+							continue;
+						}
 						let buffered_ms = output.len() as f64 * 1000. / f64::from(*rate);
 						output.extend(samples);
 						drop(output);
@@ -281,6 +281,7 @@ impl Playback {
 				});
 				if !spoke.get()
 					&& active.load(Ordering::Relaxed)
+					&& primary_alive(&outputs)
 					&& let Some(notify) = notify.borrow_mut().as_mut()
 				{
 					notify(&text, std::time::Duration::ZERO, std::time::Duration::ZERO);
@@ -338,13 +339,40 @@ const MAX_AHEAD: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_SOUND_SECONDS: usize = 30;
 
 /// A playback device's resampler from Kokoro's rate, sample queue and rate.
-type Output = (LinearResampler, Arc<Mutex<VecDeque<f32>>>, u32);
+type Output = (
+	LinearResampler,
+	Arc<Mutex<VecDeque<f32>>>,
+	u32,
+	Arc<AtomicBool>,
+);
+
+fn primary_alive(outputs: &[Output]) -> bool {
+	outputs.first().is_some_and(|(_, queue, _, failed)| {
+		!failed.load(Ordering::Relaxed) && Arc::strong_count(queue) > 1
+	})
+}
+
+/// Pace every live device, including a slower monitor; Stop interrupts the wait.
+fn wait_for_room(outputs: &[Output], active: &AtomicBool) -> bool {
+	while active.load(Ordering::Relaxed) && primary_alive(outputs) {
+		let ahead = outputs.iter().any(|(_, queue, rate, failed)| {
+			!failed.load(Ordering::Relaxed)
+				&& Arc::strong_count(queue) > 1
+				&& queue.lock().unwrap().len() as f64 / f64::from(*rate) > MAX_AHEAD.as_secs_f64()
+		});
+		if !ahead {
+			return true;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(50));
+	}
+	false
+}
 
 /// Audio already waiting on the primary output: how long until new audio starts.
 fn buffered(outputs: &[Output]) -> std::time::Duration {
 	outputs
 		.first()
-		.map_or(std::time::Duration::ZERO, |(_, queue, rate)| {
+		.map_or(std::time::Duration::ZERO, |(_, queue, rate, _)| {
 			std::time::Duration::from_secs_f64(
 				queue.lock().unwrap().len() as f64 / f64::from(*rate),
 			)
@@ -967,15 +995,75 @@ fn long_responses_stream_without_retaining_gpu_memory() {
 	assert!(voice.generate("Hello.", |_, _| true).is_some());
 }
 
+fn output_error(kind: cpal::ErrorKind, queue: &Mutex<VecDeque<f32>>, failed: &AtomicBool) {
+	if matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged) {
+		return;
+	}
+	// Serialize failure with enqueueing so no samples can follow the clear.
+	let mut queue = queue.lock().unwrap();
+	failed.store(true, Ordering::Relaxed);
+	queue.clear();
+	queue.shrink_to_fit();
+}
+
+#[test]
+fn disconnected_monitor_releases_audio_and_primary_failure_cancels() {
+	let primary = Arc::new(Mutex::new(VecDeque::new()));
+	let primary_stream = primary.clone();
+	let monitor = Arc::new(Mutex::new(VecDeque::from(vec![0.0; 31_000])));
+	let monitor_stream = monitor.clone();
+	let failed = Arc::new(AtomicBool::new(false));
+	let outputs = vec![
+		(
+			LinearResampler::create(1000, 1000).unwrap(),
+			primary,
+			1000,
+			Arc::new(AtomicBool::new(false)),
+		),
+		(
+			LinearResampler::create(1000, 1000).unwrap(),
+			monitor.clone(),
+			1000,
+			failed.clone(),
+		),
+	];
+	let active = Arc::new(AtomicBool::new(true));
+	let cancel = active.clone();
+	let worker = std::thread::spawn(move || {
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		cancel.store(false, Ordering::Relaxed);
+	});
+	assert!(!wait_for_room(&outputs, &active));
+	worker.join().unwrap();
+	output_error(cpal::ErrorKind::Xrun, &monitor, &failed);
+	assert!(!failed.load(Ordering::Relaxed));
+	assert_eq!(monitor.lock().unwrap().len(), 31_000);
+	output_error(cpal::ErrorKind::DeviceChanged, &monitor, &failed);
+	assert!(!failed.load(Ordering::Relaxed));
+	output_error(cpal::ErrorKind::DeviceNotAvailable, &monitor, &failed);
+	assert!(failed.load(Ordering::Relaxed));
+	assert_eq!(monitor.lock().unwrap().capacity(), 0);
+	assert!(wait_for_room(&outputs, &AtomicBool::new(true)));
+	output_error(
+		cpal::ErrorKind::DeviceNotAvailable,
+		&primary_stream,
+		&outputs[0].3,
+	);
+	assert!(!wait_for_room(&outputs, &AtomicBool::new(true)));
+	drop((primary_stream, monitor_stream));
+}
+
 fn build<T>(
 	device: &cpal::Device,
 	config: &cpal::StreamConfig,
 	queue: Arc<Mutex<VecDeque<f32>>>,
+	failed: Arc<AtomicBool>,
 ) -> anyhow::Result<cpal::Stream>
 where
 	T: SizedSample + FromSample<f32>,
 {
 	let channels = config.channels as usize;
+	let error_queue = queue.clone();
 	Ok(device.build_output_stream::<T, _, _>(
 		*config,
 		move |data: &mut [T], _| {
@@ -985,7 +1073,10 @@ where
 				frame.fill(s);
 			}
 		},
-		|e| tracing::error!("playback stream error: {e}"),
+		move |e| {
+			tracing::error!("playback stream error: {e}");
+			output_error(e.kind(), &error_queue, &failed);
+		},
 		None,
 	)?)
 }
@@ -1000,7 +1091,13 @@ fn plays_silence_through_pipewire_default() {
 	assert_eq!(output_devices()[0], device.description().unwrap().name());
 	let config = device.default_output_config().unwrap().config();
 	let queue = Arc::new(Mutex::new(VecDeque::from(vec![0.0; 4096])));
-	let stream = build::<f32>(&device, &config, queue.clone()).unwrap();
+	let stream = build::<f32>(
+		&device,
+		&config,
+		queue.clone(),
+		Arc::new(AtomicBool::new(false)),
+	)
+	.unwrap();
 	stream.play().unwrap();
 	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
 	while !queue.lock().unwrap().is_empty() {

@@ -279,7 +279,13 @@ fn creates_and_removes_virtual_recording_device() {
 			0.025 * (i as f32 * 440.0 * std::f32::consts::TAU / config.sample_rate as f32).sin()
 		})
 		.collect();
-	let playback = crate::build::<f32>(&output, &config, Arc::new(Mutex::new(queue))).unwrap();
+	let playback = crate::build::<f32>(
+		&output,
+		&config,
+		Arc::new(Mutex::new(queue)),
+		Arc::new(AtomicBool::new(false)),
+	)
+	.unwrap();
 	playback.play().unwrap();
 	let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
 	while !received.load(Ordering::Relaxed) {
