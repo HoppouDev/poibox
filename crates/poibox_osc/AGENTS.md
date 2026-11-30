@@ -14,7 +14,7 @@ Rate-limited sender for the VRChat chatbox over OSC.
   unit, at least `MIN_INTERVAL`) unless new text arrives. `Pager` continues text
   that extends the previous text (re-sending a page that grew) and restarts
   otherwise. CRLF/CR normalize to LF; supplementary characters are never split.
-  `fit()` (newest tail) remains for the preview.
+  The app preview shows `pages()`'s first page, as VRChat does.
 - Sends `/chatbox/input [text, true, false]` (send now, no notification
   sound) at most every `MIN_INTERVAL` (1.5 s). VRChat documents no exact
   limit.

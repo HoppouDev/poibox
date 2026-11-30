@@ -235,7 +235,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   padding makes the maximum width 312 points, with 16-point side margins and
   10-point vertical margins; the text still wraps at 280 points. It scales to
   narrow panels without reflowing text.
-  `poibox_osc::fit` shares the outgoing text limits; layout clips at nine wrapped
+  It shows `poibox_osc::pages`' first page (what VRChat shows first, so long
+  text keeps its beginning) and a page count; layout clips at nine wrapped
   rows without an ellipsis. egui approximates TMP wrapping and corner rendering;
   user opacity/size settings, perspective and fade timing aren't simulated.
 - Icons are Lucide SVGs via `egui-lucide`; they need

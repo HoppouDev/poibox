@@ -860,41 +860,6 @@ fn pager_continues_extended_text_and_restarts_new_text() {
 	assert_eq!(pager.next_page().unwrap(), "different");
 }
 
-/// Keeps the newest text within the character and explicit-line limits.
-/// Shared with the preview so it displays the same text as the OSC sender.
-pub fn fit(text: &str) -> String {
-	let text = text.replace("\r\n", "\n").replace('\r', "\n");
-	let (mut start, mut units, mut lines) = (text.len(), 0, 1);
-	for (index, c) in text.char_indices().rev() {
-		units += c.len_utf16();
-		if c == '\n' {
-			lines += 1;
-		}
-		if units > MAX_CHARS || lines > MAX_LINES {
-			break;
-		}
-		start = index;
-	}
-	text[start..].to_owned()
-}
-
-#[test]
-fn fit_keeps_tail() {
-	assert_eq!(fit("abc"), "abc");
-	let long = "a".repeat(200) + "end";
-	let out = fit(&long);
-	assert_eq!(out.chars().count(), MAX_CHARS);
-	assert!(out.ends_with("end"));
-	assert_eq!(fit(&"👋".repeat(80)), "👋".repeat(72));
-	assert_eq!(fit(&("👋".repeat(72) + "z")), "👋".repeat(71) + "z");
-	assert_eq!(fit("one\r\ntwo\rthree"), "one\ntwo\nthree");
-	let lines = (0..12)
-		.map(|i| i.to_string())
-		.collect::<Vec<_>>()
-		.join("\n");
-	assert_eq!(fit(&lines), "3\n4\n5\n6\n7\n8\n9\n10\n11");
-}
-
 #[test]
 fn type_tags_serialize_as_letters() {
 	use vrchat_osc::models::{OscType as Tag, OscTypeTag};
