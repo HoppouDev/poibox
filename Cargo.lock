@@ -328,7 +328,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1595,7 +1595,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2010,7 +2010,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3132,7 +3132,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "jarvis"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#f127a9a7654a8bc098f1b382029a49710b8289c0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3159,7 +3159,7 @@ dependencies = [
 [[package]]
 name = "jarvis_panel"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#f127a9a7654a8bc098f1b382029a49710b8289c0"
 dependencies = [
  "anyhow",
  "egui",
@@ -3170,7 +3170,7 @@ dependencies = [
 [[package]]
 name = "jarvis_vr_capture"
 version = "0.1.0"
-source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#95f8f174fba1e07bc302c335294ab212ec32e292"
+source = "git+ssh://git@github.com/HoppouDev/jarvis.git?branch=main#f127a9a7654a8bc098f1b382029a49710b8289c0"
 dependencies = [
  "ash",
  "openxr-sys",
@@ -3794,7 +3794,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4370,7 +4370,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -5062,7 +5062,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5638,7 +5638,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5697,7 +5697,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6572,7 +6572,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6623,7 +6623,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7873,7 +7873,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]

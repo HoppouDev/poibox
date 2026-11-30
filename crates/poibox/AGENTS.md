@@ -180,11 +180,12 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   and shows failures with a retry button; credentials are never logged.
   `attach_jarvis` makes the panel with the window's context (`Desktop::new`),
   or, in WayVR panel mode, a context whose repaint requests wake the panel loop.
-  The listener's final-text callback hands `jarvis::question(text)` (wake word
-  "Jarvis" or "Hey Jarvis" removed) to the panel's `Asker`, which asks the
-  panel's own Jarvis from that thread and shows it in the chat whether or not
-  the window is drawn (it may be minimized in VR). `JarvisOsc` hands Jarvis the
-  app's `Chatbox` as its `Osc`. `sync_jarvis_layer` installs the
+  The listener's final-text callback hands `Asker::question(text)` (wake word
+  "Jarvis" or "Hey Jarvis" removed, or the whole sentence when it replies to a
+  question Jarvis asked; Jarvis owns that window) to the panel's `Asker`, which
+  asks the panel's own Jarvis from that thread and shows it in the chat whether
+  or not the window is drawn (it may be minimized in VR). `JarvisOsc` hands
+  Jarvis the app's `Chatbox` as its `Osc`. `sync_jarvis_layer` installs the
   `jarvis_vr_capture` layer through `vr_view::apply` while the panel's
   screenshot tool is on (also once at start, refreshing the copy VR apps load)
   and removes it when off; the library is found beside the executable or in

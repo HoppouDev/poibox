@@ -329,6 +329,8 @@ is the Moon?", and Jarvis answers the rest of it in one short sentence. The
 answer is spoken when speech synthesis is on (in Jarvis's own **Voice**,
 Jessica by default, or the speech voice) and sent to the chatbox as
 "Jarvis: …". Turn this on and pick the voice at the top of the **Jarvis** tab.
+When Jarvis asks you something back, just answer within a minute; the reply
+needs no "Jarvis".
 
 The rest of the tab is Jarvis's own chat: you can type questions there too,
 and each answer shows the actions Jarvis took for it. Its settings page holds

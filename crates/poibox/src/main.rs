@@ -587,7 +587,7 @@ impl App {
 						if is_final
 							&& jarvis_enabled.load(Ordering::Relaxed)
 							&& let Some(jarvis) = &jarvis
-							&& let Some(question) = jarvis::question(&text)
+							&& let Some(question) = jarvis.question(&text)
 						{
 							let heard = jarvis_heard.clone();
 							let voice = jarvis_voice.lock().unwrap().clone();
