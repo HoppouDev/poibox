@@ -1138,27 +1138,12 @@ impl App {
 							}
 						});
 				});
-				ui.small("API key changes are saved locally by poibox.");
-				if let Some(error) = &self.jarvis_key_error {
-					ui.label(RichText::new(error).small().color(PEACH));
-					if ui.small_button("Retry saving API key").clicked() {
-						self.save_jarvis_key();
-					}
-				}
-
 				if !self.jarvis_status.is_empty() {
 					ui.label(RichText::new(&self.jarvis_status).small().color(PEACH));
 				}
 			});
 		if let Some(panel) = &mut self.jarvis_panel {
 			panel.ui(ui);
-		}
-		if let Some(jarvis) = &self.jarvis {
-			let key = jarvis.settings().key;
-			if key != self.jarvis_key {
-				self.jarvis_key = key;
-				self.save_jarvis_key();
-			}
 		}
 	}
 

@@ -179,8 +179,8 @@ The egui window and the glue between the other crates. Binary: `poibox`.
   Before loading the panel (and before saving Config), legacy Jarvis preferences
   are migrated to a new `jarvis.toml` without overwriting an existing panel file.
   Failed migration preserves the old config and blocks panel startup.
-  The host saves changed panel keys through `jarvis::save_key`, apart from Config,
-  and shows failures with a retry button; credentials are never logged.
+  The panel saves its own API key (apart from Config) and shows failures with
+  a retry; poibox never handles the key, and credentials are never logged.
   `attach_jarvis` makes the panel with the window's context (`Desktop::new`),
   or, in WayVR panel mode, a context whose repaint requests wake the panel loop.
   The listener's final-text callback hands `Asker::question(text)` (wake word
