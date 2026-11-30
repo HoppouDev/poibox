@@ -6,7 +6,7 @@ use poibox_fancify::Font;
 use poibox_setup::{Part, SpeechModel, State};
 use poibox_stt::Activity;
 
-use super::{App, Page, inference, preview};
+use super::{App, Page, inference, preview, spoken};
 use crate::theme::{
 	BASE, CRUST, GREEN, MANTLE, MAUVE, OVERLAY0, PEACH, RED, SUBTEXT, SURFACE0, TEXT,
 };
@@ -592,7 +592,25 @@ impl App {
 					)
 					.clicked() && let Some(speaker) = &speaker
 				{
-					speaker.say(&self.read_aloud);
+					// Shown like spoken finals: per sentence with the voice, or all at once.
+					let text = self.read_aloud.trim();
+					*self.heard.lock().unwrap() = text.to_owned();
+					let per_sentence = self.config.chatbox_per_sentence;
+					if self.config.chatbox && !per_sentence {
+						self.chatbox.set(&self.config.font.apply(text));
+					}
+					let on_sentence = per_sentence.then(|| {
+						spoken::Captions {
+							session: self.session.clone(),
+							spoken: self.spoken.clone(),
+							chatbox: self.chatbox.clone(),
+							send: self.send_chatbox.clone(),
+							font: self.font.clone(),
+							join: self.chatbox_join.clone(),
+						}
+						.on_sentence(|| {})
+					});
+					speaker.say_as(text, "", on_sentence);
 				}
 				if ui.button("Paste").clicked() {
 					// Inside WayVR this is WayVR's own clipboard (text copied in VR); when it

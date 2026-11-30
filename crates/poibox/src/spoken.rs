@@ -1,6 +1,65 @@
 //! Chatbox text that follows synthesized speech, sentence by sentence.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use poibox_fancify::Font;
+
+use crate::session::Session;
+
+/// Live chatbox state that sentence captions read when each one is due.
+pub struct Captions {
+	pub session: Arc<Session>,
+	pub spoken: Arc<Mutex<Spoken>>,
+	pub chatbox: Arc<poibox_osc::Chatbox>,
+	pub send: Arc<AtomicBool>,
+	pub font: Arc<Mutex<Font>>,
+	pub join: Arc<AtomicU32>,
+}
+
+impl Captions {
+	/// Sends each sentence's joined text when its audio starts; `shown` runs once,
+	/// when the first caption is due. It must not hold the chatbox strongly.
+	pub fn on_sentence(self, shown: impl FnOnce() + Send + 'static) -> poibox_tts::OnSentence {
+		let mut shown = Some(shown);
+		let mut continues = false;
+		Box::new(move |sentence: &str, delay, length| {
+			if !self.session.active() {
+				return;
+			}
+			let join = f32::from_bits(self.join.load(Ordering::Relaxed));
+			// Hand-edited configs may hold inf/NaN, which Duration rejects with a panic.
+			let join = if join.is_finite() {
+				join.clamp(0.0, 10.0)
+			} else {
+				3.0
+			};
+			let text = self.spoken.lock().unwrap().add(
+				sentence,
+				Instant::now() + delay,
+				length,
+				Duration::from_secs_f32(join),
+				continues,
+			);
+			continues = true;
+			let message = self.font.lock().unwrap().apply(&text);
+			let (session, send, shown) = (self.session.clone(), self.send.clone(), shown.take());
+			self.chatbox.set_after(
+				delay,
+				Box::new(move || {
+					if !session.active() {
+						return None;
+					}
+					if let Some(shown) = shown {
+						shown();
+					}
+					send.load(Ordering::Relaxed).then_some(message)
+				}),
+			);
+		})
+	}
+}
 
 /// Sentences shown so far, joined across utterances that play back to back.
 #[derive(Default)]

@@ -501,60 +501,28 @@ impl App {
 						}
 						if let Some(playback) = playback.as_ref().filter(|_| is_final) {
 							let on_sentence = per_sentence.then(|| {
-								let (chatbox, send_chatbox, font) =
-									(chatbox.clone(), send_chatbox.clone(), font.clone());
-								let (chatbox_join, spoken) = (chatbox_join.clone(), spoken.clone());
 								let (awaiting_text, hearing) =
 									(awaiting_text.clone(), hearing.clone());
 								awaiting_text.fetch_add(1, Ordering::Relaxed);
-								let session = session.clone();
-								let mut continues = false;
-								Box::new(move |sentence: &str, delay, length| {
-									if !session.active() {
-										return;
+								// Weak: a strong handle queued inside the chatbox would keep it alive.
+								let weak = Arc::downgrade(&chatbox);
+								spoken::Captions {
+									session: session.clone(),
+									spoken: spoken.clone(),
+									chatbox: chatbox.clone(),
+									send: send_chatbox.clone(),
+									font: font.clone(),
+									join: chatbox_join.clone(),
+								}
+								.on_sentence(move || {
+									// The text typing announced is visible now.
+									if awaiting_text.fetch_sub(1, Ordering::Relaxed) == 1
+										&& !hearing.load(Ordering::Relaxed)
+										&& let Some(chatbox) = weak.upgrade()
+									{
+										chatbox.set_typing(false);
 									}
-									let join = f32::from_bits(chatbox_join.load(Ordering::Relaxed));
-									// Hand-edited configs may hold inf/NaN, which Duration rejects with a panic.
-									let join = if join.is_finite() {
-										join.clamp(0.0, 10.0)
-									} else {
-										3.0
-									};
-									let text = spoken.lock().unwrap().add(
-										sentence,
-										Instant::now() + delay,
-										length,
-										Duration::from_secs_f32(join),
-										continues,
-									);
-									let continues_before = continues;
-									continues = true;
-									let message = font.lock().unwrap().apply(&text);
-									let send_chatbox = send_chatbox.clone();
-									// Weak: a strong handle queued inside the chatbox would keep it alive.
-									let weak = Arc::downgrade(&chatbox);
-									let (awaiting_text, hearing) =
-										(awaiting_text.clone(), hearing.clone());
-									let first = !continues_before;
-									let session = session.clone();
-									chatbox.set_after(
-										delay,
-										Box::new(move || {
-											if !session.active() {
-												return None;
-											}
-											// The text typing announced is visible now.
-											if first
-												&& awaiting_text.fetch_sub(1, Ordering::Relaxed)
-													== 1 && !hearing.load(Ordering::Relaxed)
-												&& let Some(chatbox) = weak.upgrade()
-											{
-												chatbox.set_typing(false);
-											}
-											send_chatbox.load(Ordering::Relaxed).then_some(message)
-										}),
-									);
-								}) as poibox_tts::OnSentence
+								})
 							});
 							let folder = poi_folder.lock().unwrap().clone();
 							let pieces = if folder.is_empty() {

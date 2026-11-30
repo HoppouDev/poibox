@@ -257,7 +257,8 @@ Subsequently, run `cargo run --release` from the `poibox` folder.
    is saved and can change while listening, from the next sentence on.
    **Live → Read aloud** speaks pasted text (or **Paste** from the clipboard)
    with your selected voice and destination while listening with speech
-   synthesis enabled. It is not sent to the chatbox.
+   synthesis enabled. With chatbox output on, it appears in the chatbox like
+   your speech: sentence by sentence as it is spoken, or all at once.
    **Poi sounds → Choose folder…** opens your system's folder picker. Wherever
    you say "poi" in a sentence, poibox plays a random WAV, MP3, Ogg or FLAC
    file from that folder in its place and speaks the words around it; the
