@@ -79,7 +79,10 @@ the system git and its keys. After pushing Jarvis, run
 ## Optional GPU build
 
 - The default sherpa dependency has no explicit linking features; upstream
-  selects its CPU static libraries. App feature `gpu` selects shared linking
+  selects its CPU static libraries. The crate stays pinned with `=` to the
+  GPU helper's native source version: 2.0.3's Rust result type requires JSON
+  fields that 2.0.1's native library doesn't write, so every GPU transcript
+  parsed as empty. Bump both together. App feature `gpu` selects shared linking
   instead, so static/shared are never enabled together.
 - `uv run poibox-build gpu` downloads hash-pinned sherpa-onnx 2.0.1 source and
   applies `scripts/sherpa-onnx-gpu.patch`. It adds the WebGPU provider and uses
