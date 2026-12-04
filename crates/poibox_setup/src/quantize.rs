@@ -237,7 +237,8 @@ fn convert(
 				OpType::Identity
 					| OpType::DynamicQuantizeLinear
 					| OpType::MatMulInteger
-					| OpType::Cast | OpType::Mul
+					| OpType::Cast
+					| OpType::Mul
 			) || n.output.iter().any(|o| used.contains(o))
 		});
 		if graph.node.len() == previous {

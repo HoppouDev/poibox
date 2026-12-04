@@ -71,7 +71,8 @@ impl Texture {
 			context
 				.system()?
 				.vulkan_output_device(self.instance.handle().as_raw() as usize as *mut _)
-				.context("SteamVR did not identify its Vulkan graphics device")? as usize as u64,
+				.context("SteamVR did not identify its Vulkan graphics device")?
+				as usize as u64,
 		);
 		// SAFETY: the physical device was returned for our live instance; all calls stay on this thread.
 		unsafe {
@@ -80,7 +81,8 @@ impl Texture {
 				.get_physical_device_queue_family_properties(self.physical)
 				.iter()
 				.position(|family| family.queue_flags.contains(vk::QueueFlags::GRAPHICS))
-				.context("SteamVR graphics device has no graphics queue")? as u32;
+				.context("SteamVR graphics device has no graphics queue")?
+				as u32;
 			let extensions = compositor
 				.vulkan_device_extensions_required(self.physical.as_raw() as usize as *mut _);
 			let names: Vec<_> = extensions.iter().map(|name| name.as_ptr()).collect();

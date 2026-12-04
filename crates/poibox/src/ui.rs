@@ -590,7 +590,8 @@ impl App {
 						speaker.is_some() && !self.read_aloud.trim().is_empty(),
 						egui::Button::new("Read aloud"),
 					)
-					.clicked() && let Some(speaker) = &speaker
+					.clicked()
+					&& let Some(speaker) = &speaker
 				{
 					// Shown like spoken finals: per sentence with the voice, or all at once.
 					let text = self.read_aloud.trim();
@@ -616,14 +617,16 @@ impl App {
 					// Inside WayVR this is WayVR's own clipboard (text copied in VR); when it
 					// holds nothing, use the desktop's.
 					#[cfg(target_os = "linux")]
-					let pasted = match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text())
+					let pasted = match arboard::Clipboard::new()
+						.and_then(|mut clipboard| clipboard.get_text())
 					{
 						Ok(text) if !text.is_empty() || !crate::wayvr::inside() => Ok(text),
 						_ if crate::wayvr::inside() => crate::wayvr::desktop_clipboard(),
 						own => own.map_err(Into::into),
 					};
 					#[cfg(not(target_os = "linux"))]
-					let pasted = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
+					let pasted =
+						arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
 					match pasted {
 						Ok(text) => {
 							// Continues on a new line after existing text.

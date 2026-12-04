@@ -980,7 +980,8 @@ fn long_responses_stream_without_retaining_gpu_memory() {
 						);
 						true
 					})
-					.unwrap() > 0
+					.unwrap()
+					> 0
 			);
 		}
 		// Flush deferred releases with the same short shape between rounds.
@@ -1015,7 +1016,8 @@ fn long_responses_stream_without_retaining_gpu_memory() {
 					captured.borrow_mut().push(text.to_owned());
 					true
 				})
-				.unwrap() > 0
+				.unwrap()
+				> 0
 		);
 		assert_eq!(heard.borrow().join(" "), text.trim());
 		for _ in 0..3 {

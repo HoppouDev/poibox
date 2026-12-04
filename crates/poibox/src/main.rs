@@ -528,7 +528,8 @@ impl App {
 									let part = shared.clone().map(|f| {
 										Box::new(move |s: &str, delay, length| {
 											(f.lock().unwrap())(s, delay, length);
-										}) as poibox_tts::OnSentence
+										})
+											as poibox_tts::OnSentence
 									});
 									match piece {
 										poi::Piece::Speech(speech) => {
@@ -618,7 +619,8 @@ impl App {
 														}),
 													);
 												}
-											}) as poibox_tts::OnSentence
+											})
+												as poibox_tts::OnSentence
 										});
 									speaker.say_as(sentence, &voice, on_sentence);
 									queued.store(true, Ordering::Relaxed);
