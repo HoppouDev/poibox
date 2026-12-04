@@ -15,9 +15,9 @@ Each crate has its own notes:
 - [poibox_fancify](crates/poibox_fancify/AGENTS.md): Unicode font conversion
 - [poibox_setup](crates/poibox_setup/AGENTS.md): downloads models and eSpeak NG
 
-Jarvis (the assistant and its `jarvis_vr_capture` OpenXR layer) lives in its own private repository, `HoppouDev/jarvis` (checked out at `../jarvis`), with its own notes. poibox depends on its `main` branch over SSH, pinned by `Cargo.lock`; `.cargo/config.toml` sets `net.git-fetch-with-cli` so cargo uses the system git and its keys.
+Jarvis (the assistant and its `jarvis_vr_capture` OpenXR layer) lives in its own public repository, `HoppouDev/jarvis` (checked out at `../jarvis`), with its own notes. poibox depends on its `main` branch over HTTPS, pinned by `Cargo.lock`, so building needs no GitHub credentials.
 After pushing Jarvis, run `cargo update -p jarvis` here.
-To try unpushed Jarvis changes, add a `[patch."ssh://git@github.com/HoppouDev/jarvis.git"]` entry pointing at `../jarvis` locally, without committing it.
+To try unpushed Jarvis changes, add a `[patch."https://github.com/HoppouDev/jarvis.git"]` entry pointing at `../jarvis` locally, without committing it.
 
 ## Build
 
