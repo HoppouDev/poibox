@@ -41,6 +41,10 @@ To try unpushed Jarvis changes, add a `[patch."https://github.com/HoppouDev/jarv
   Run stages sequentially to avoid Cargo/cache races and dist replacement after packaging.
   CPU staging honors `CARGO_TARGET_DIR`; inherited native-library and target overrides are cleared.
   Stop at the first failed step.
+- Packaging host tools (x64 Linux): Python 3.12+ and uv.
+  Windows cross-builds need clang, llvm, lld, cmake, ninja, `rustup target add x86_64-pc-windows-msvc` and `cargo install --locked cargo-xwin`, which caches the MSVC CRT/SDK on first run.
+  The installer needs Wine and `cabextract` (`xvfb-run` when headless), or Inno Setup 7 in a Visual Studio developer terminal on Windows.
+  AppImage needs `desktop-file-validate`; Flatpak needs only `flatpak`.
 
 ## Conventions
 
