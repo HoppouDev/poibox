@@ -4,8 +4,10 @@ Rate-limited sender for the VRChat chatbox over OSC.
 
 - `Chatbox::new()` runs a current-thread tokio runtime on its own thread.
   VRChat is found with OSCQuery/mDNS via `vrchat_osc`. Only addresses belonging
-  to this machine are accepted. OSC and OSCQuery ports must share the client
-  name and IP; one complete pair receives text, typing and commands. Avatar
+  to this machine are accepted. OSC and OSCQuery addresses are paired by client
+  name only: Windows VRChat advertises OSC at its LAN address but OSCQuery at
+  127.0.0.1 (where its HTTP server listens), so keying by IP never completes a
+  pair there. One complete pair receives text, typing and commands. Avatar
   type queries and writes use that same pair, never a wildcard broadcast.
 - `set(text)` is latest-wins (`tokio::sync::watch`) and ignores repeats. Long
   text is paged: public `pages()` splits at spaces into pages within

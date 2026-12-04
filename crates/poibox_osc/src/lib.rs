@@ -156,11 +156,13 @@ async fn run(
 		if !service.name().starts_with("VRChat-Client-") || !local_address(addr.ip()) {
 			return;
 		}
+		// Pair by instance name only: on Windows VRChat advertises its OSC service
+		// at the LAN address but its OSCQuery service at 127.0.0.1, so keying by
+		// IP never completes a pair. Each address was already checked as local.
 		let mut services = discovered.lock().unwrap();
-		let ports: &mut [Option<u16>; 2] = services
-			.entry((service.name().to_owned(), addr.ip()))
-			.or_default();
-		ports[usize::from(query)] = Some(addr.port());
+		let addrs: &mut [Option<SocketAddr>; 2] =
+			services.entry(service.name().to_owned()).or_default();
+		addrs[usize::from(query)] = Some(addr);
 	})
 	.await;
 	let connection = Connection {
@@ -186,7 +188,8 @@ fn local_address(ip: IpAddr) -> bool {
 		&& (ip.is_loopback() || std::net::UdpSocket::bind((ip, 0)).is_ok())
 }
 
-type Services = BTreeMap<(String, IpAddr), [Option<u16>; 2]>;
+/// Instance name -> [OSC address, OSCQuery address].
+type Services = BTreeMap<String, [Option<SocketAddr>; 2]>;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Client {
@@ -201,26 +204,41 @@ struct Connection {
 }
 
 fn clients(services: &Services) -> impl Iterator<Item = Client> + '_ {
-	services.iter().filter_map(|((_, ip), ports)| {
+	services.values().filter_map(|[osc, query]| {
 		Some(Client {
-			osc: SocketAddr::new(*ip, ports[0]?),
-			query: SocketAddr::new(*ip, ports[1]?),
+			osc: (*osc)?,
+			query: (*query)?,
 		})
 	})
 }
 
 #[test]
 fn only_complete_client_pairs_are_selected() {
-	let ip = "127.0.0.1".parse().unwrap();
-	let other_ip = "127.0.0.2".parse().unwrap();
+	let ip: IpAddr = "127.0.0.1".parse().unwrap();
+	let lan: IpAddr = "127.0.0.2".parse().unwrap();
 	let mut services = Services::new();
-	services.insert(("VRChat-Client-a".into(), ip), [Some(9000), None]);
-	services.insert(("VRChat-Client-a".into(), other_ip), [None, Some(9001)]);
+	services.insert(
+		"VRChat-Client-a".into(),
+		[Some(SocketAddr::new(ip, 9000)), None],
+	);
 	assert!(clients(&services).next().is_none());
-	services.insert(("VRChat-Client-b".into(), ip), [Some(9002), Some(9003)]);
-	services.insert(("VRChat-Client-c".into(), ip), [Some(9004), Some(9005)]);
+	// Windows VRChat: OSC on the LAN address, OSCQuery on loopback.
+	services.insert(
+		"VRChat-Client-b".into(),
+		[
+			Some(SocketAddr::new(lan, 9002)),
+			Some(SocketAddr::new(ip, 9003)),
+		],
+	);
+	services.insert(
+		"VRChat-Client-c".into(),
+		[
+			Some(SocketAddr::new(ip, 9004)),
+			Some(SocketAddr::new(ip, 9005)),
+		],
+	);
 	let selected = clients(&services).next().unwrap();
-	assert_eq!(selected.osc, SocketAddr::new(ip, 9002));
+	assert_eq!(selected.osc, SocketAddr::new(lan, 9002));
 	assert_eq!(selected.query, SocketAddr::new(ip, 9003));
 	assert!(local_address(ip));
 	assert!(!local_address("0.0.0.0".parse().unwrap()));
@@ -353,12 +371,7 @@ fn a_stalled_query_cannot_hide_a_live_client_or_receive_its_writes() {
 				("c-live", healthy_addr, selected_osc.local_addr().unwrap()),
 			]
 			.into_iter()
-			.map(|(name, query, output)| {
-				(
-					(name.to_owned(), query.ip()),
-					[Some(output.port()), Some(query.port())],
-				)
-			})
+			.map(|(name, query, output)| (name.to_owned(), [Some(output), Some(query)]))
 			.collect();
 			let connection = Connection {
 				osc: osc.clone(),
