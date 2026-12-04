@@ -48,7 +48,7 @@ impl Audio {
 		samples
 	}
 
-	fn end(&self) -> usize {
+	pub fn end(&self) -> usize {
 		self.offset + self.samples.len()
 	}
 

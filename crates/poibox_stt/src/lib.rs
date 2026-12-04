@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use anyhow::{Context, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
+use pending::Kind;
 use sherpa_onnx::{
 	LinearResampler, OfflineRecognizer, OfflineRecognizerConfig, SileroVadModelConfig,
 	VadModelConfig, VoiceActivityDetector,
@@ -258,19 +259,31 @@ pub fn start(
 	let (decoding, reporting, enabled) = (pending.clone(), activity.clone(), interim.clone());
 	let still_running = running.clone();
 	std::thread::spawn(move || {
+		let mut early = None;
 		while let Some(job) = decoding.next() {
-			if !job.is_final && !(enabled.lock().unwrap())() {
+			if job.kind == Kind::Partial && !(enabled.lock().unwrap())() {
 				continue;
 			}
-			reporting.lock().unwrap().processing = Some(if job.is_final { FINAL } else { INTERIM });
-			reporting.lock().unwrap().publish();
-			let text = decode(&recognizer, &job.samples);
-			if still_running.load(Ordering::Relaxed)
+			let text = match pending::reuse(&mut early, job.kind) {
+				Some(text) => text,
+				None => {
+					reporting.lock().unwrap().processing = Some(if job.kind == Kind::Partial {
+						INTERIM
+					} else {
+						FINAL
+					});
+					reporting.lock().unwrap().publish();
+					decode(&recognizer, &job.samples)
+				}
+			};
+			if let Kind::Early(n) = job.kind {
+				early = Some((n, text));
+			} else if still_running.load(Ordering::Relaxed)
 				&& decoding.current(&job)
-				&& (job.is_final || (enabled.lock().unwrap())())
+				&& (job.is_final() || (enabled.lock().unwrap())())
 				&& !text.is_empty()
 			{
-				on_text(text, job.is_final);
+				on_text(text, job.is_final());
 			}
 			let mut status = reporting.lock().unwrap();
 			status.processing = None;
@@ -296,7 +309,7 @@ pub fn start(
 			&vad,
 			chunks,
 			|| (interim.lock().unwrap())(),
-			|samples, is_final| segmenting.submit(samples, is_final),
+			|samples, kind| segmenting.submit(samples, kind),
 			|captured| {
 				let mut status = activity.lock().unwrap();
 				status.captured = captured;
@@ -338,21 +351,33 @@ fn transcribe(
 	mut on_text: impl FnMut(String, bool),
 	on_activity: impl Fn(Activity),
 ) {
-	let mut emit = |samples: &[f32], is_final: bool| {
+	let mut early = None;
+	let mut emit = |samples: &[f32], kind: Kind| {
 		if samples.is_empty() {
 			return;
 		}
-		on_activity(Activity::Processing(if is_final { FINAL } else { INTERIM }));
-		let text = decode(recognizer, samples);
-		if !text.is_empty() {
-			on_text(text, is_final);
+		let text = match pending::reuse(&mut early, kind) {
+			Some(text) => text,
+			None => {
+				on_activity(Activity::Processing(if kind == Kind::Partial {
+					INTERIM
+				} else {
+					FINAL
+				}));
+				decode(recognizer, samples)
+			}
+		};
+		if let Kind::Early(n) = kind {
+			early = Some((n, text));
+		} else if !text.is_empty() {
+			on_text(text, kind != Kind::Partial);
 		}
 	};
 	segment(
 		vad,
 		chunks,
 		interim,
-		|samples, is_final| emit(&samples, is_final),
+		|samples, kind| emit(&samples, kind),
 		&on_activity,
 	);
 }
@@ -362,7 +387,7 @@ fn segment(
 	vad: &VoiceActivityDetector,
 	chunks: impl IntoIterator<Item = Vec<f32>>,
 	interim: impl Fn() -> bool,
-	mut emit: impl FnMut(Vec<f32>, bool),
+	mut emit: impl FnMut(Vec<f32>, Kind),
 	on_activity: impl Fn(Activity),
 ) {
 	on_activity(Activity::Waiting);
@@ -371,13 +396,21 @@ fn segment(
 	let mut since_partial = 0;
 	let mut active = 0;
 	let mut pause = Pause::default();
-	let drain = |emit: &mut dyn FnMut(Vec<f32>, bool), audio: &mut audio::Audio| {
+	// The latest early decode's number and where its audio ended.
+	let mut early = None;
+	let mut earlies = 0;
+	let drain = |emit: &mut dyn FnMut(Vec<f32>, Kind),
+	             audio: &mut audio::Audio,
+	             early: &mut Option<(u64, usize)>| {
 		let mut finished = false;
 		while let Some(segment) = vad.front() {
 			vad.pop();
+			let (start, len) = (segment.start().max(0) as usize, segment.samples().len());
+			// Reusable only if VAD heard no speech after the early decode's audio ended.
+			let covered = early.take().filter(|&(_, heard)| start + len <= heard);
 			emit(
-				audio.finish(segment.start().max(0) as usize, segment.samples().len()),
-				true,
+				audio.finish(start, len),
+				Kind::Final(covered.map(|(n, _)| n)),
 			);
 			finished = true;
 		}
@@ -390,7 +423,7 @@ fn segment(
 			// Spelled out so the benchmark keeps one anchor at the end-of-stream flush.
 			VoiceActivityDetector::flush(vad);
 		}
-		if drain(&mut emit, &mut audio) {
+		if drain(&mut emit, &mut audio, &mut early) {
 			speech_start = None;
 			since_partial = 0;
 			active = 0;
@@ -401,10 +434,24 @@ fn segment(
 			let start = *speech_start.get_or_insert_with(|| audio.onset());
 			since_partial += chunk.len();
 			active += chunk.len();
-			// Waits out pauses: they are usually the end, where the final follows.
-			if since_partial >= PARTIAL_EVERY && !paused && interim() {
+			if !paused {
+				// Speech resumed; the next pause gets its own early decode.
+				early = None;
+			}
+			// A pause is usually the end: decode it now instead of after VAD's silence wait.
+			// Partials wait pauses out.
+			let kind = if paused && early.is_none() {
+				earlies += 1;
+				early = Some((earlies, audio.end()));
+				Some(Kind::Early(earlies))
+			} else if since_partial >= PARTIAL_EVERY && !paused && interim() {
 				since_partial = 0;
-				emit(audio.interim(start), false);
+				Some(Kind::Partial)
+			} else {
+				None
+			};
+			if let Some(kind) = kind {
+				emit(audio.interim(start), kind);
 			}
 		} else {
 			// Detection ended; a blip too short for a segment must not leak into the next one.
@@ -412,6 +459,7 @@ fn segment(
 			active = 0;
 			speech_start = None;
 			pause = Pause::default();
+			early = None;
 		}
 		audio.prune(speech_start);
 		on_activity(if vad.detected() {
@@ -421,7 +469,7 @@ fn segment(
 		});
 	}
 	vad.flush();
-	drain(&mut emit, &mut audio);
+	drain(&mut emit, &mut audio, &mut early);
 	on_activity(Activity::Waiting);
 }
 
@@ -1094,7 +1142,19 @@ fn interim_decoding_follows_live_setting_without_changing_finals() {
 	);
 	assert!(partials.get() > 0, "no interim inference after enabling");
 	assert_eq!(finals.len(), 3, "expected one final per copy: {finals:?}");
-	assert!(finals.iter().all(|text| text == &finals[0]), "{finals:?}");
+	// Early decodes end at a pause, so each copy's VAD window alignment can shift
+	// trailing silence by a few milliseconds and move a comma; words must not change.
+	let words = |text: &String| {
+		text.to_lowercase()
+			.split(|c: char| !c.is_alphanumeric() && c != '\'')
+			.filter(|word| !word.is_empty())
+			.map(str::to_owned)
+			.collect::<Vec<_>>()
+	};
+	assert!(
+		finals.iter().all(|text| words(text) == words(&finals[0])),
+		"{finals:?}"
+	);
 }
 
 /// Compare VAD boundaries with the complete recording, without capture or output.

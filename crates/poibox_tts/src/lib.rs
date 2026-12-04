@@ -819,14 +819,41 @@ impl Voice {
 
 // Bound vocoder activations even for unpunctuated speech and generated replies.
 const MAX_PHONEMES: usize = 128;
+/// Nothing plays until the first chunk is synthesized, so a long first sentence ends
+/// its chunk after about this many phonemes (half at a clause break); Kokoro
+/// generates the rest faster than the first chunk plays.
+const FIRST_PHONEMES: usize = 40;
+
+/// Whether the first chunk ends after `words[0]`, given its phonemes so far,
+/// leaving enough of the sentence to sound like a phrase of its own.
+fn ends_first_chunk(words: &[(&str, Vec<i32>, bool)], length: usize) -> bool {
+	let (word, _, ends_sentence) = &words[0];
+	let enough = if word.ends_with([',', ';', ':']) {
+		FIRST_PHONEMES / 2
+	} else {
+		FIRST_PHONEMES
+	};
+	if *ends_sentence || length < enough {
+		return false;
+	}
+	let mut rest = 0;
+	for (_, codes, ends_sentence) in &words[1..] {
+		rest += 1 + codes.len();
+		if *ends_sentence || rest >= FIRST_PHONEMES / 2 {
+			break;
+		}
+	}
+	rest >= FIRST_PHONEMES / 2
+}
 
 fn speech_chunks<'a>(
 	words: impl IntoIterator<Item = (&'a str, Vec<i32>, bool)>,
 ) -> Vec<(String, Vec<i32>)> {
+	let words: Vec<_> = words.into_iter().collect();
 	let mut chunks = Vec::new();
 	let mut text = Vec::new();
 	let mut phonemes = Vec::new();
-	for (word, codes, ends_sentence) in words {
+	for (index, (word, codes, ends_sentence)) in words.iter().enumerate() {
 		if !phonemes.is_empty() && phonemes.len() + 1 + codes.len() > MAX_PHONEMES {
 			chunks.push((text.join(" "), std::mem::take(&mut phonemes)));
 			text.clear();
@@ -836,7 +863,7 @@ fn speech_chunks<'a>(
 			for (index, part) in codes.chunks(MAX_PHONEMES).enumerate() {
 				chunks.push((
 					if index == 0 {
-						word.to_owned()
+						(*word).to_owned()
 					} else {
 						String::new()
 					},
@@ -849,8 +876,11 @@ fn speech_chunks<'a>(
 			phonemes.push(' ' as i32);
 		}
 		phonemes.extend(codes);
-		text.push(word);
-		if ends_sentence && !phonemes.is_empty() {
+		text.push(*word);
+		if (*ends_sentence
+			|| chunks.is_empty() && ends_first_chunk(&words[index..], phonemes.len()))
+			&& !phonemes.is_empty()
+		{
 			chunks.push((text.join(" "), std::mem::take(&mut phonemes)));
 			text.clear();
 		}
@@ -894,6 +924,29 @@ fn long_speech_keeps_all_text_and_phonemes_in_bounded_chunks() {
 	assert_eq!(chunks[0].0, "巨大");
 	assert!(chunks[1..].iter().all(|(text, _)| text.is_empty()));
 	assert!(chunks.iter().all(|(_, codes)| codes.len() <= MAX_PHONEMES));
+}
+
+#[test]
+fn long_first_sentences_start_playing_after_a_short_chunk() {
+	let sentence = |n: usize| -> Vec<(&str, Vec<i32>, bool)> {
+		(0..n)
+			.map(|i| ("word", vec!['w' as i32; 5], i + 1 == n))
+			.collect()
+	};
+	let words = |chunk: &(String, Vec<i32>)| chunk.0.split_whitespace().count();
+	let chunks = speech_chunks(sentence(30));
+	assert_eq!(chunks.iter().map(words).collect::<Vec<_>>(), [7, 21, 2]);
+	let mut clause = sentence(30);
+	clause[3].0 = "word,";
+	assert_eq!(
+		words(&speech_chunks(clause)[0]),
+		4,
+		"clause breaks end it sooner"
+	);
+	// A short remainder stays with its sentence; later sentences keep full chunks.
+	assert_eq!(speech_chunks(sentence(9)).len(), 1);
+	let later = speech_chunks(sentence(3).into_iter().chain(sentence(30)));
+	assert_eq!(later.iter().map(words).collect::<Vec<_>>(), [3, 21, 9]);
 }
 
 #[cfg(test)]

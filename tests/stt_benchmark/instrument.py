@@ -34,12 +34,36 @@ def scoped(source: str, signature: str, stage: str) -> str:
 
 
 def instrument_stt(source: str, old: bool) -> str:
-    if not old:
+    if old:
+        source = replace(
+            source,
+            "let text = decode(recognizer, samples);",
+            'let text = bench_metrics::measure(if is_final { "decode_final" } else { "decode_partial" }, || decode(recognizer, samples));',
+        )
+        source = replace(
+            source,
+            "let mut emit = |samples: &[f32], is_final: bool| {",
+            "let mut emit = |samples: &[f32], is_final: bool| {\n\t\tbench_metrics::decoded_samples(samples.len(), is_final);",
+        )
+    else:
+        label = 'match kind { Kind::Partial => "decode_partial", Kind::Early(_) => "decode_early", Kind::Final(_) => "decode_final" }'
         source = replace(source, "#[cfg(test)]\nfn transcribe(", "fn transcribe(")
         source = replace(
             source,
-            "let text = decode(&recognizer, &job.samples);",
-            'bench_metrics::decoded_samples(job.samples.len(), job.is_final);\n\t\t\tlet text = bench_metrics::measure(if job.is_final { "decode_final" } else { "decode_partial" }, || decode(&recognizer, &job.samples));',
+            "decode(&recognizer, &job.samples)",
+            "{ bench_metrics::decoded_samples(job.samples.len(), job.is_final()); let kind = job.kind; bench_metrics::measure("
+            + label
+            + ", || decode(&recognizer, &job.samples)) }",
+        )
+        source = replace(
+            source,
+            "decode(recognizer, samples)",
+            f"bench_metrics::measure({label}, || decode(recognizer, samples))",
+        )
+        source = replace(
+            source,
+            "let mut emit = |samples: &[f32], kind: Kind| {",
+            "let mut emit = |samples: &[f32], kind: Kind| {\n\t\tbench_metrics::decoded_samples(samples.len(), kind != Kind::Partial);",
         )
     for signature, stage in [
         ("fn recognizer(", "load_stt"),
@@ -47,11 +71,6 @@ def instrument_stt(source: str, old: bool) -> str:
         ("fn fix_words(", "text_cleanup"),
     ]:
         source = scoped(source, signature, stage)
-    source = replace(
-        source,
-        "let text = decode(recognizer, samples);",
-        'let text = bench_metrics::measure(if is_final { "decode_final" } else { "decode_partial" }, || decode(recognizer, samples));',
-    )
     source = replace(
         source,
         "vad.accept_waveform(&chunk);",
@@ -74,11 +93,6 @@ def instrument_stt(source: str, old: bool) -> str:
         source,
         "while let Some(segment) = vad.front() {",
         "while let Some(segment) = vad.front() {\n\t\t\tbench_metrics::segment(segment.start(), segment.samples().len());",
-    )
-    source = replace(
-        source,
-        "let mut emit = |samples: &[f32], is_final: bool| {",
-        "let mut emit = |samples: &[f32], is_final: bool| {\n\t\tbench_metrics::decoded_samples(samples.len(), is_final);",
     )
     if old:
         source = replace(
@@ -119,10 +133,7 @@ def instrument_stt(source: str, old: bool) -> str:
                 expression + ";",
                 f'bench_metrics::measure("speech_history", || {expression});',
             )
-        for expression in (
-            "audio.interim(start)",
-            "audio.finish(segment.start().max(0) as usize, segment.samples().len())",
-        ):
+        for expression in ("audio.interim(start)", "audio.finish(start, len)"):
             source = replace(
                 source,
                 expression,

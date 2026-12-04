@@ -46,8 +46,9 @@ Audio capture and speech recognition with sherpa-onnx.
   it defaults to `cpu` and can include an upstream profiling config path.
 - CPAL uses native PipeWire on Linux when available, falling back to ALSA.
 - Live resampling and VAD run independently of recognition. The decoder serves
-  up to four queued finals before one replaceable partial; finalizing speech
-  discards its pending partial and suppresses any interim already in flight.
+  up to four queued finals before one replaceable partial or early decode;
+  finalizing speech discards that pending job and suppresses any interim already
+  in flight.
   Stop clears pending work and wakes blocked workers. Only a full final queue
   applies backpressure to VAD; capture remains nonblocking. Offline `transcribe`
   replays the same segmentation synchronously for deterministic accuracy tests.
@@ -74,6 +75,16 @@ Audio capture and speech recognition with sherpa-onnx.
   while the last 250 ms is 20 dB below the utterance's loudest chunk (relative,
   so level/gain independent): VAD's trailing silence would otherwise run a
   ~100 ms partial just before the final. Replay: partials 232→184, WER same.
+- Early finals: when `Pause` holds during detected speech, the segment so far
+  (interim onset to now) is queued as `Kind::Early` in the replaceable slot,
+  before VAD's 0.5 s silence wait ends the segment. The decoder keeps its text;
+  VAD's final reuses it only if the segment ends at or before the early audio's
+  end, i.e. VAD heard no later speech. Otherwise, or when the early job was
+  dropped behind other work, the final decodes as before. Resumed speech allows
+  a new early decode at the next pause; stale ones cost CPU but are never
+  emitted. Early boundaries follow chunk/VAD-window alignment, so trailing
+  silence can differ from the final's by tens of ms and occasionally moves
+  punctuation. `transcribe` mirrors this, so replay WER covers reused text.
 - `audio.rs` retains 30 seconds of idle history and all active speech, adding
   800 ms before and 300 ms after native VAD segments. Context stops at previously
   emitted audio so neighboring segments cannot repeat it. Interim decoding

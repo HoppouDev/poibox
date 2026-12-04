@@ -75,6 +75,10 @@ Replay keeps partial decoding enabled to exercise that path;
 subset. `--repeats N` defaults to two. One second of pre-roll and three seconds
 of silence follow each recording; VAD resets per clip, with no forced EOF flush.
 
+Current engines time pause-time early decodes as `decode_early`; a final that
+reuses one records no `decode_final` call, so compare finals and WER, not only
+`decode_final` means.
+
 Each result folder preserves exact generated sources, executable, model/fixture
 hashes, provider settings, jobs, transcripts and every stage's call count and
 average. Accelerated processing times are not microphone-to-speech latency;

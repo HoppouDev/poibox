@@ -16,10 +16,15 @@ Speaks text with Kokoro (sherpa-onnx) on a chosen output device.
   run inside a `catch_unwind`: sherpa's C++ callback cannot unwind, so a panic
   stops only that utterance. Poi sounds decode at most `MAX_SOUND_SECONDS` (30).
 - Phoneme batches are capped at 128 codepoints, preferring word boundaries and
-  keeping punctuation endpoints. Oversized single words retain every phoneme;
-  only their first batch carries caption text. Empty continuation captions are
-  not sent. Each batch uses a separate native generation call and drops its
-  waveform immediately, so a long reply does not retain all generated PCM.
+  keeping punctuation endpoints. Nothing plays until the first batch is
+  synthesized, so an utterance's first batch ends after `FIRST_PHONEMES` (40),
+  or half that at a `,;:` clause break, when at least 20 remain in its sentence.
+  Kokoro (about 8 ms per phoneme on CPU) generates the rest while it plays;
+  shorter sentences and later batches are unchanged. Oversized single words
+  retain every phoneme; only their first batch carries caption text. Empty
+  continuation captions are not sent. Each batch uses a separate native
+  generation call and drops its waveform immediately, so a long reply does not
+  retain all generated PCM.
   `generate` returns the total sample count; tests collect waveforms explicitly.
   Its chunk callback returns false to stop; closed playback outputs cancel before
   another chunk is queued. A callback panic also stops the remaining batches.
